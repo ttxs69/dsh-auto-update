@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Rendered by install.sh: every placeholder in this file is replaced with this machine's value.
+
+  Hourly check of the installed DSH against a registry channel; installs a newer version and restarts the dsh web
+  service only while no session is in flight. Managed by dsh-update.sh (install / status / log / uninstall).
+
+  - RunAtLoad + StartInterval 3600: one check at load, then hourly. No KeepAlive: a failed run is retried by the
+    next interval, never by a restart loop.
+  - The job must outlive the restart it performs, so it is its own LaunchAgent and never runs inside dsh web.
+  - launchd does not inherit the shell PATH: node and npm are called by absolute path, and PATH is set because
+    npm's own shebang is "#!/usr/bin/env node".
+  - Every DSH_UPDATE_* value is written out here, so the job does not depend on the defaults compiled into the
+    script. DSH_UPDATE_CHANNEL is the npm dist-tag to track; a channel never downgrades.
+  - DSH_UPDATE_IDLE_MIN: minutes of total silence under ~/.dsh/sessions before a restart is allowed.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>@@JOB_LABEL@@</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>@@SCRIPT@@</string>
+        <string>run</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>@@HOME@@</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>@@HOME@@</string>
+        <key>PATH</key>
+        <string>@@NODE_DIR@@:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <key>LANG</key>
+        <string>en_US.UTF-8</string>
+        <key>NO_UPDATE_NOTIFIER</key>
+        <string>1</string>
+        <key>DSH_UPDATE_LABEL</key>
+        <string>@@SERVICE_LABEL@@</string>
+        <key>DSH_UPDATE_JOB_LABEL</key>
+        <string>@@JOB_LABEL@@</string>
+        <key>DSH_UPDATE_PORT</key>
+        <string>@@PORT@@</string>
+        <key>DSH_UPDATE_CHANNEL</key>
+        <string>@@CHANNEL@@</string>
+        <key>DSH_UPDATE_IDLE_MIN</key>
+        <string>@@IDLE_MIN@@</string>
+        <key>DSH_UPDATE_ALERT_HOURS</key>
+        <string>@@ALERT_HOURS@@</string>
+        <key>DSH_UPDATE_NODE</key>
+        <string>@@NODE@@</string>
+        <key>DSH_UPDATE_NPM</key>
+        <string>@@NPM@@</string>
+        <key>DSH_UPDATE_PREFIX</key>
+        <string>@@PREFIX@@</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StartInterval</key>
+    <integer>3600</integer>
+
+    <key>Umask</key>
+    <integer>63</integer>
+
+    <key>StandardOutPath</key>
+    <string>@@HOME@@/.dsh/logs/update.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>@@HOME@@/.dsh/logs/update.log</string>
+</dict>
+</plist>
