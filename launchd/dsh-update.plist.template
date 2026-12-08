@@ -14,6 +14,8 @@
   - The job is its own LaunchAgent because it has to outlive the restart it performs.
   - launchd does not inherit the shell PATH. dsh-update.sh calls node and npm by absolute path (derived
     from DSH_UPDATE_PREFIX); PATH is set here because npm's own shebang is "#!/usr/bin/env node".
+  - Which dsh web service to restart is not set here: dsh-update.sh reads it from ~/.dsh/update/env, so a
+    run started by hand from a shell behaves exactly like this job.
 -->
 <plist version="1.0">
 <dict>
@@ -38,8 +40,6 @@
         <string>@@NODE_DIR@@:/usr/bin:/bin:/usr/sbin:/sbin</string>
         <key>LANG</key>
         <string>en_US.UTF-8</string>
-        <key>DSH_UPDATE_LABEL</key>
-        <string>@@SERVICE_LABEL@@</string>
     </dict>
 
     <key>RunAtLoad</key>

@@ -2,6 +2,7 @@
 # drill.sh: check dsh-update.sh against a throwaway dsh install and a throwaway launchd service.
 #
 #   ./drill.sh          run every phase, print PASS or FAIL, then remove the sandbox
+#   QUICK=1 ./drill.sh  only the phases that need no further install (about 90 seconds); for iterating
 #   KEEP=1 ./drill.sh   keep the sandbox and the drill service for inspection
 #
 # Nothing under ~/.dsh is touched: DSH_HOME and the npm prefix point into a temp dir, and the updater is
@@ -61,6 +62,8 @@ LOG="$HOME_DIR/logs/update.log"
 mkdir -p "$PREFIX/bin" "$HOME_DIR/sessions" "$HOME_DIR/logs"
 ln -s "$NODE" "$PREFIX/bin/node"
 ln -s "$NPM" "$PREFIX/bin/npm"
+printf '#!/bin/sh\nexit 0\n' >"$PREFIX/bin/osascript" # the rollback phase must not put a notification on the real desktop
+chmod 700 "$PREFIX/bin/osascript"
 export PATH="$(dirname "$NODE"):$PATH"
 export DSH_HOME="$HOME_DIR"
 export DSH_UPDATE_PREFIX="$PREFIX"
@@ -190,7 +193,15 @@ gate
 check "exit status 0" 0 "$(updater)"
 logged "log says deferring" "deferring"
 check "tree is still $BASE" "$BASE" "$(installed)"
+check "status says the update is waiting" "update pending: $BASE -> $TARGET_VERSION, waiting for 120 quiet minutes" "$("$UPDATER" status | sed -n 's/^state  *//p')"
 rm -f "$HOME_DIR/sessions/session.fake"
+if [ "${QUICK:-0}" = 1 ]; then
+  echo
+  echo "QUICK: phases 3 to 8 skipped; run without QUICK before shipping"
+  echo "passed $pass, failed $fail"
+  [ "$fail" = 0 ] || exit 1
+  exit 0
+fi
 
 echo "== 3. a version that does not answer is rolled back and pinned =="
 gate
@@ -198,7 +209,7 @@ echo "$TARGET_VERSION" >"$SANDBOX/fail-on"
 check "exit status 1" 1 "$(updater --force)"
 logged "log says rolled back and pinned" "putting $BASE back and pinning $TARGET_VERSION"
 check "tree is $BASE" "$BASE" "$(installed)"
-check "pinned file holds $TARGET_VERSION" "$TARGET_VERSION" "$(cat "$HOME_DIR/update/pinned" 2>/dev/null)"
+check "pinned file holds the version and the reason" "$TARGET_VERSION the service did not answer after restart" "$(sed -E 's/ \([0-9-]+ [0-9:]+\)$//' "$HOME_DIR/update/pinned" 2>/dev/null)"
 if wait_healthy; then ok "service answers after the rollback"; else bad "service does not answer after the rollback"; fi
 
 echo "== 4. a pinned version is not retried =="
@@ -206,6 +217,7 @@ gate
 check "exit status 0" 0 "$(updater)"
 logged "log says pinned" "is pinned after a failed update"
 check "tree is still $BASE" "$BASE" "$(installed)"
+check "status says pinned" "$TARGET_VERSION is pinned after a failed update" "$("$UPDATER" status | sed -n 's/^state  *//p')"
 
 echo "== 5. an interrupted npm install is not installed over =="
 gate
@@ -238,6 +250,12 @@ logged "log says the new version is live" "OK: $TARGET_VERSION is live"
 check "tree is $TARGET_VERSION" "$TARGET_VERSION" "$(installed)"
 if [ "$pid_before" != "$(svc_pid)" ]; then ok "service pid changed"; else bad "service pid did not change"; fi
 if [ -e "$HOME_DIR/update/pinned" ]; then bad "stale pin left behind"; else ok "stale pin cleared"; fi
+
+echo "== 8. a run started by hand reads the machine settings from the config file =="
+gate
+printf 'DSH_UPDATE_LABEL=%s\nDSH_UPDATE_PREFIX=%s\nDSH_UPDATE_PORT=%s\n' "$LABEL" "$PREFIX" "$PORT" >"$HOME_DIR/update/env"
+check "status finds the service without environment variables" "$LABEL: running" "$(env -u DSH_UPDATE_LABEL -u DSH_UPDATE_PREFIX -u DSH_UPDATE_PORT "$UPDATER" status | sed -n 's/^service  *//p')"
+rm -f "$HOME_DIR/update/env"
 
 echo
 echo "passed $pass, failed $fail"

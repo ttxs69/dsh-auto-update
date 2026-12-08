@@ -18,11 +18,12 @@
 - 连续失败熔断（lc23313/dsh-autoupdate 的做法）。registry 坏掉时每小时重试一次，代价可接受。
 - 宿主起不来时先安全模式（dsh-restart-autostart 的做法）。回滚本体本身就能解决插件不兼容。
 - 测试端口冒烟（dsh-upgrade-guard 的做法）。要起第二个带真实 profile 的实例，会重复连 QQ bot。
-- 通知。远程看不到 macOS 通知。
-- 通用化（环境变量默认值、安装器、模板渲染）。只服务一台机器。
+- 成功和推迟的通知。回滚和 CRITICAL 的通知已经做了；这两件事不打扰人，状态看 `status`。
+- 通用化（安装器、模板渲染）。只服务一台机器，机器设置放一个 `env` 文件就够。
 
 ## 已完成
 
 - [x] 脚本、plist 模板、drill；本机实装，drill 全绿（2026-12-07）
 - [x] 调研现有方案，写进 README 和 EVENTS（2026-12-08）
 - [x] 按剃刀重写成单文件脚本，drill 从 12 阶段缩到 7 个，仓库去掉 install.sh 和旧 drill 辅助脚本（2026-12-08）
+- [x] 按体验优先补三处：`status` 给结论行和 last change、手动运行读 `~/.dsh/update/env`、回滚带原因并通知；drill 加 `QUICK=1` 和第 8 阶段（2026-12-08）

@@ -9,7 +9,7 @@
 
 ## 红线
 
-- 不写个人路径和 label：脚本默认 `com.example.*`，机器相关的值只出现在渲染后的 plist 里。
+- 不写个人路径和 label：脚本默认 `com.example.*`，机器相关的值只出现在渲染后的 plist 和 `~/.dsh/update/env` 里。
 - `drill.sh` 只在 `/tmp/dsh-update-drill.*` 里装东西，用 `DSH_HOME` 隔离，不碰 `~/.dsh`；改它时保持这两点。
 - 不把真实 token、启动 URL 写进仓库。
 
@@ -17,7 +17,8 @@
 
 ```sh
 sh -n dsh-update.sh drill.sh
-./drill.sh          # 约 5 分钟，临时占约 1.4 GB；改了 dsh-update.sh 必须全绿
+QUICK=1 ./drill.sh   # 约 90 秒：改的时候快速反馈，不算全绿
+./drill.sh           # 约 5 分钟，临时占约 1.4 GB；改了 dsh-update.sh 必须全绿
 ```
 
 ## 跟踪文档
