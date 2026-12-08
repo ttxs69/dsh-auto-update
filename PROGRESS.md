@@ -4,6 +4,7 @@
 
 ## 2026-12-08
 
+- **安装回到一条命令**（`PENDING_HASH5`）：`install.sh` 只问 dsh web 的 launchd label，自己找 node、npm、前缀，渲染 plist，加载 job，当场跑一次检查再打印 `status`。剃刀时砍掉的安装器以「只认一个参数」的形式回来。`status` 的结论行后面跟上能做的事（pinned 删哪个文件、等空闲可 `--force`、读不到会重试），`previous` 带体积。
 - **TODO 清零**（`c0683ba`）：旧树的清理策略做掉，确认后的下一轮删掉（drill 阶段 6b）；「精确判断 turn 在不在跑」关闭，证据表明进程内外都没有比 mtime 更可靠的信号；Linux 版降为不做，launchd 相关处有 7 处且没有机器可验证。
 - **按幂等性重写状态变更**（`79a27ed`）：每个改状态的操作都从磁盘上现在的状态收敛。安装改成暂存加两次 rename，运行中的树全程不被碰，旧树留作回滚来源（不碰网络）；换目录到探测通过之间写一条记录（`journal`），下一次运行按它决定补完还是撤销；记录和钉住的文件先写临时名再 rename；锁按「pid 还在且不比锁老」判定陈旧。drill 从 8 阶段扩到 11 个，新增四个「上一次停在这里」阶段和「跑两遍」。
 - **体验优先的三处修补**（`97745ce`）：从用的人和改的人两个角度看了一遍剃刀剃完的脚本。`status` 现在有一行结论（up to date / update pending / pinned / registry unreadable）和 last change；手动运行从 `~/.dsh/update/env` 读机器设置，不用带环境变量；回滚把原因和时间写进钉住的文件并发一条 macOS 通知。drill 加 `QUICK=1` 和第 8 阶段。

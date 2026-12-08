@@ -33,18 +33,14 @@
 ## 安装
 
 ```sh
-cp dsh-update.sh ~/.dsh/bin/dsh-update.sh
-mkdir -p ~/.dsh/update
-printf 'DSH_UPDATE_LABEL=com.example.dsh-web\n' > ~/.dsh/update/env   # 你机器上 dsh web 的 launchd label
-sed -e "s|@@HOME@@|$HOME|g" \
-    -e "s|@@SCRIPT@@|$HOME/.dsh/bin/dsh-update.sh|g" \
-    -e "s|@@JOB_LABEL@@|com.example.dsh-update|g" \
-    -e "s|@@NODE_DIR@@|$(dirname "$(command -v node)")|g" \
-    launchd/dsh-update.plist.template > ~/Library/LaunchAgents/com.example.dsh-update.plist
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.example.dsh-update.plist
+git clone https://github.com/ttxs69/dsh-auto-update.git
+cd dsh-auto-update
+./install.sh
 ```
 
-`~/.dsh/update/env` 是给手动运行用的：launchd 的 job 和你手敲的命令读同一份机器设置，所以 `status` 不用带环境变量。端口不是 3080、前缀不是 `/opt/homebrew` 时，在同一个文件里加 `DSH_UPDATE_PORT=` 或 `DSH_UPDATE_PREFIX=`。
+`install.sh` 只需要知道一件事：dsh web 是以哪个 launchd label 在跑。它会自己在 `~/Library/LaunchAgents` 里找运行 dsh 的那个，找到就打印 `using <label>`；找不到或有多个，会让你用 `DSH_UPDATE_LABEL=<label> ./install.sh` 指定。然后它找 node、npm 和 npm 前缀，渲染 plist，加载 job，当场跑一次检查，最后打印 `status`。再跑一次就是重装：用当前的脚本和 plist 重载 job。
+
+它做了什么假设：dsh web 已经作为 LaunchAgent 在跑（没有的话 job 每次都会跳过，`install.sh` 也会警告）；node 在 PATH 上且和 npm 的前缀一致。
 
 卸载：
 
@@ -52,6 +48,8 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.example.dsh-update.p
 launchctl bootout gui/$(id -u)/com.example.dsh-update
 rm ~/Library/LaunchAgents/com.example.dsh-update.plist
 ```
+
+`~/.dsh/update/env` 是给手动运行用的：launchd 的 job 和你手敲的命令读同一份机器设置，所以 `status` 不用带环境变量。端口不是 3080、前缀不是 npm 默认的，在同一个文件里加 `DSH_UPDATE_PORT=` 或 `DSH_UPDATE_PREFIX=`。
 
 ## 日常
 
@@ -74,7 +72,7 @@ service      com.example.dsh-web: running
 log          /Users/you/.dsh/logs/update.log
 ```
 
-`state` 一行就是结论：up to date、update pending（还差什么）、pinned、registry unreadable、上一次被打断、另一个运行在进行。`previous` 是换下来的那棵树，下次回滚会用它；新版确认能应答之后的下一轮运行会把它删掉。`last change` 是日志里最后一条不是例行「up to date」的行。
+`state` 一行是结论，后面跟着能做的事：pinned 时告诉你删哪个文件可以重试；等空闲时告诉你 `--force` 可以不等；registry 读不到时告诉你下一次会重试。`previous` 是换下来的那棵树，带体积，新版确认能应答之后的下一轮运行会把它删掉。`last change` 是日志里最后一条不是例行「up to date」的行。
 
 回滚和「服务没起来」会发一条 macOS 通知；成功和推迟不发。
 
@@ -126,6 +124,7 @@ log          /Users/you/.dsh/logs/update.log
 ## 目录
 
 ```
+install.sh                         一条命令装好，只需要 dsh web 的 launchd label
 dsh-update.sh                      更新器（run / status）
 launchd/dsh-update.plist.template  job 的 plist 模板
 drill.sh                           端到端验证

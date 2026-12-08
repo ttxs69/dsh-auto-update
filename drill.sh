@@ -200,7 +200,7 @@ gate
 check "exit status 0" 0 "$(updater)"
 logged "log says deferring" "deferring"
 check "tree is still $BASE" "$BASE" "$(version_at "$TREE")"
-check "status says the update is waiting" "update pending: $BASE -> $TARGET_VERSION, waiting for 120 quiet minutes" "$("$UPDATER" status | sed -n 's/^state  *//p')"
+check "status says the update is waiting and how to skip the wait" "update pending: $BASE -> $TARGET_VERSION, waiting for 120 quiet minutes (or: dsh-update.sh run --force)" "$("$UPDATER" status | sed -n 's/^state  *//p')"
 rm -f "$HOME_DIR/sessions/session.fake"
 if [ "${QUICK:-0}" = 1 ]; then
   echo
@@ -225,7 +225,7 @@ gate
 check "exit status 0" 0 "$(updater)"
 logged "log says pinned" "is pinned after a failed update"
 check "tree is still $BASE" "$BASE" "$(version_at "$TREE")"
-check "status says pinned" "$TARGET_VERSION is pinned after a failed update" "$("$UPDATER" status | sed -n 's/^state  *//p')"
+check "status says pinned and how to retry" "$TARGET_VERSION is pinned after a failed update; to retry it: rm $HOME_DIR/update/pinned" "$("$UPDATER" status | sed -n 's/^state  *//p')"
 
 echo "== 5. the tree check rejects an incomplete frontend =="
 gate
@@ -255,9 +255,16 @@ gone "$HOME_DIR/update/journal" "journal removed"
 echo "== 6b. the next run removes the previous tree once the update is confirmed =="
 gate
 check "previous tree is present right after the update" "$BASE" "$(version_at "$PREV")"
+prev_line=$("$UPDATER" status | sed -n 's/^previous  *//p')
+if printf '%s' "$prev_line" | grep -q "^$BASE ([0-9.]*[GM], removed on the next run)\$"; then
+  ok "status shows the previous tree with its size"
+else
+  bad "status shows the previous tree with its size: got '$prev_line'"
+fi
 pid_before=$(svc_pid)
 check "exit status 0" 0 "$(updater)"
 logged "log says the previous tree was removed" "removed the previous tree"
+check "status shows no previous tree after the cleanup" "none" "$("$UPDATER" status | sed -n 's/^previous  *//p')"
 gone "$PREV" "previous tree removed"
 check "service pid unchanged" "$pid_before" "$(svc_pid)"
 check "tree is still $TARGET_VERSION" "$TARGET_VERSION" "$(version_at "$TREE")"

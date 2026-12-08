@@ -4,7 +4,7 @@
 #   dsh-update.sh run [--force]   one check; launchd runs this hourly. Installs a newer `latest` and restarts
 #                                 dsh web when nothing is in flight, then probes it and rolls back if it
 #                                 does not answer. --force ignores the idle check.
-#   dsh-update.sh status          installed / latest / state / previous / pinned / last change / service
+#   dsh-update.sh status          installed / latest / state (with what to do about it) / previous / pinned / service
 #
 # Every step converges from whatever the last run left behind, so a run killed at any point is finished or
 # undone by the next one:
@@ -296,19 +296,19 @@ run() {
   fail "$latest" "$cur" "the service did not answer after restart"
 }
 
-state_line() { # current latest
+state_line() { # current latest: the verdict, then what to do about it
   if [ -f "$STATE/journal" ]; then
     echo "the last run was interrupted; the next run finishes or undoes it"
   elif lock_holder; then
     echo "another run is in progress"
   elif [ -z "$2" ]; then
-    echo "registry unreadable"
+    echo "registry unreadable; the next run retries"
   elif [ -n "$1" ] && ! newer "$2" "$1"; then
     echo "up to date"
   elif [ "$(cut -d' ' -f1 "$STATE/pinned" 2>/dev/null)" = "$2" ]; then
-    echo "$2 is pinned after a failed update"
+    echo "$2 is pinned after a failed update; to retry it: rm $STATE/pinned"
   elif [ -n "$(find "$HOME_DIR/sessions" -type f -mmin "-$IDLE_MIN" 2>/dev/null | head -1)" ]; then
-    echo "update pending: $1 -> $2, waiting for $IDLE_MIN quiet minutes"
+    echo "update pending: $1 -> $2, waiting for $IDLE_MIN quiet minutes (or: dsh-update.sh run --force)"
   else
     echo "update pending: $1 -> $2, installs on the next run"
   fi
@@ -320,7 +320,11 @@ status() {
   echo "installed    ${cur:-unreadable}"
   echo "latest       ${latest:-unreadable}"
   echo "state        $(state_line "$cur" "$latest")"
-  echo "previous     $(version_at "$PREV")"
+  if [ -d "$PREV" ]; then
+    echo "previous     $(version_at "$PREV") ($(du -sh "$PREV" 2>/dev/null | cut -f1), removed on the next run)"
+  else
+    echo "previous     none"
+  fi
   echo "pinned       $(cat "$STATE/pinned" 2>/dev/null)"
   echo "last change  $(grep -v -E 'up to date|deferring|cannot read|holds the lock|nothing to do' "$LOG" 2>/dev/null | tail -n 1)"
   echo "service      $LABEL: $(launchctl print "$SERVICE" 2>/dev/null | sed -n 's/^[[:space:]]*state = //p' | head -1)"

@@ -14,7 +14,8 @@
 | 旧树保留到新版被确认，下一轮删掉 | 可用 | `reconcile` 开头 | `drill.sh` 阶段 6b |
 | 记录和钉住的文件先写临时名再 rename | 可用 | `put` | 人工 |
 | 陈旧锁：pid 不在或比锁还老就清掉 | 可用 | `lock`、`lock_holder` | `drill.sh` 阶段 10 |
-| `status` 一行给结论，外加 previous 和 last change | 可用 | `status`、`state_line` | `drill.sh` 阶段 2、4 |
+| `status` 一行给结论和下一步（pinned 删哪个文件、等空闲可 `--force`、读不到会重试），previous 带体积 | 可用 | `status`、`state_line` | `drill.sh` 阶段 2、4 |
+| 一条命令安装：自己找 label、node、npm、前缀，渲染 plist，加载 job，当场跑一次 | 可用 | `install.sh` | 本机实装；label 发现对一个和多个候选都试过 |
 | 手动运行从 `~/.dsh/update/env` 读机器设置 | 可用 | 脚本开头 | `drill.sh` 阶段 11 |
 | 端到端验证：真 npm 安装、真 launchd、真 dsh web | 可用 | `drill.sh`、`drill/service.sh`，`QUICK=1` 只跑不额外安装的阶段 | 2026-12-08 全绿（macOS 26.5.1 arm64） |
 | 与现有方案的差异 | 可用 | `README.md`「现有方案」 | 2026-12-08 调研，见 EVENTS |
@@ -24,4 +25,4 @@
 | 连续失败熔断 | 不做 | — | 代价是 registry 坏掉时每小时重试 |
 | 宿主起不来时先安全模式 | 不做 | — | 回滚本体已能解决插件不兼容 |
 | 成功和推迟的通知 | 不做 | — | 这两件事不打扰人，状态看 `status` |
-| 通用化（安装器、模板渲染） | 不做 | — | 只服务一台机器 |
+
