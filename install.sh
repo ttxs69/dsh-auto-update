@@ -45,7 +45,14 @@ case "$PREFIX/bin/node" in
   *) die "node on PATH is $NODE but the npm prefix is $PREFIX; use the node that matches npm" ;;
 esac
 
+# The updater's own label: reuse one this machine already has (a reinstall must not create a second job
+# that would race the first), else the default.
 JOB=com.example.dsh-update
+for job in $(launchctl list 2>/dev/null | awk 'NR > 1 && $3 ~ /dsh-update/ { print $3 }'); do
+  if [ -f "$HOME/Library/LaunchAgents/$job.plist" ] && grep -q 'dsh-update.sh' "$HOME/Library/LaunchAgents/$job.plist"; then
+    JOB="$job"
+  fi
+done
 [ "$LABEL" = "$JOB" ] && die "the dsh web label cannot be the updater's own label ($JOB)"
 DOMAIN="gui/$(id -u)"
 SCRIPT_DST="$HOME/.dsh/bin/dsh-update.sh"
