@@ -28,6 +28,8 @@
 
 记录（`journal`）和钉住的版本都是先写临时文件再 rename，不会被读到半截。测试覆盖了上表每一行（`drill.sh` 阶段 7 到 10）。
 
+旧树留到新版被确认为止：记录只在新版应答后才删，所以「记录不在、旧树还在」说明上一轮已经确认，这一轮开头把旧树删掉（阶段 6b）。在那之前它是回滚的来源，回滚不碰网络。
+
 ## 安装
 
 ```sh
@@ -72,7 +74,7 @@ service      com.example.dsh-web: running
 log          /Users/you/.dsh/logs/update.log
 ```
 
-`state` 一行就是结论：up to date、update pending（还差什么）、pinned、registry unreadable、上一次被打断、另一个运行在进行。`previous` 是换下来的那棵树，下次回滚会用它。`last change` 是日志里最后一条不是例行「up to date」的行。
+`state` 一行就是结论：up to date、update pending（还差什么）、pinned、registry unreadable、上一次被打断、另一个运行在进行。`previous` 是换下来的那棵树，下次回滚会用它；新版确认能应答之后的下一轮运行会把它删掉。`last change` 是日志里最后一条不是例行「up to date」的行。
 
 回滚和「服务没起来」会发一条 macOS 通知；成功和推迟不发。
 
@@ -96,13 +98,13 @@ log          /Users/you/.dsh/logs/update.log
 ## 已知边界
 
 - 健康检查只到「端口由新进程应答 401 或 200」。新版能启动但插件坏掉，不会回滚。
-- 暂存要占双份磁盘：dsh 解包后约 1.4 GB，换目录之后旧树留作回滚用，也是 1.4 GB。
+- 暂存和旧树要占双份磁盘：dsh 解包后约 1.3 GB，换目录之后旧树留到新版被确认，也是 1.3 GB。
 - 成功和推迟没有通知，状态看 `status`。
 - 只管 `dsh web`。
 
 ## 验证
 
-`./drill.sh` 在临时目录里装真实的 dsh 版本、起一个真实的 `dsh web`（`DSH_HOME` 隔离，端口 34567），跑 11 个阶段。`QUICK=1 ./drill.sh` 只跑不需要额外安装的阶段，约 2 分钟，用来改的时候快速反馈。
+`./drill.sh` 在临时目录里装真实的 dsh 版本、起一个真实的 `dsh web`（`DSH_HOME` 隔离，端口 34567），跑 12 个阶段。`QUICK=1 ./drill.sh` 只跑不需要额外安装的阶段，约 2 分钟，用来改的时候快速反馈。
 
 | 阶段 | 断言 |
 | --- | --- |
@@ -112,6 +114,7 @@ log          /Users/you/.dsh/logs/update.log
 | 被钉住的版本 | 不重试 |
 | 整树校验 | 缺资源、缺 `index.html`、版本不符都判失败 |
 | `--force` | 升级、重启、pid 变化、旧树留作回滚、旧钉子和日志记录清掉 |
+| 确认后的下一轮 | 旧树删掉，服务 pid 不变 |
 | 换目录后、重启前被杀 | 撤销换目录，服务 pid 不变 |
 | 重启后、新版没应答被杀 | 回滚并钉住 |
 | 换目录到一半被杀 | 旧树挪回去，暂存删掉 |

@@ -15,6 +15,8 @@
 #     next run reads it: if the old process is still serving, the swap is undone; if nobody is being
 #     served, the update is finished, and the old version is put back when it does not answer.
 #   - the live tree must be complete when a run ends; if it is not, the previous tree is put back.
+#   - the previous tree is kept exactly until its update is confirmed: the run after a successful one removes
+#     it. Until then it is the rollback source and needs no network.
 #   - journal and pinned are written to a temporary name and renamed into place.
 #   - the lock names the pid that holds it. A lock whose pid is gone, or whose pid started before the lock
 #     was made, is stale.
@@ -202,6 +204,12 @@ fail() { # bad previous reason: pin $1, put $2 back, report
 
 reconcile() { # make the on-disk state well-formed, whatever the last run left behind
   rm -rf "$STAGE" "$FAILED" "$STATE"/*.tmp
+  # The journal is removed only after the new version answered, so a previous tree without one belongs to an
+  # update that was confirmed; it is 1.3 GB and the next rollback would not use it.
+  if [ -d "$PREV" ] && [ ! -f "$STATE/journal" ]; then
+    rm -rf "$PREV"
+    say "removed the previous tree: the update it belonged to was confirmed"
+  fi
   if ! tree_complete "$TREE" && tree_complete "$PREV"; then
     mv "$PREV" "$TREE" || say "CRITICAL: the previous tree is at $PREV; move it back to $TREE by hand"
     say "the live tree was incomplete; put the previous one back"

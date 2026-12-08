@@ -252,8 +252,26 @@ if [ "$pid_before" != "$(svc_pid)" ]; then ok "service pid changed"; else bad "s
 gone "$HOME_DIR/update/pinned" "stale pin cleared"
 gone "$HOME_DIR/update/journal" "journal removed"
 
+echo "== 6b. the next run removes the previous tree once the update is confirmed =="
+gate
+check "previous tree is present right after the update" "$BASE" "$(version_at "$PREV")"
+pid_before=$(svc_pid)
+check "exit status 0" 0 "$(updater)"
+logged "log says the previous tree was removed" "removed the previous tree"
+gone "$PREV" "previous tree removed"
+check "service pid unchanged" "$pid_before" "$(svc_pid)"
+check "tree is still $TARGET_VERSION" "$TARGET_VERSION" "$(version_at "$TREE")"
+
 echo "== 7. a run killed between the swap and the restart is undone =="
 gate
+# Phase 6b consumed the previous tree; put the sandbox back on the base so phase 7 has an update to make.
+rm -f "$HOME_DIR/update/pinned"
+"$NPM" i -g --prefix "$PREFIX" "$PKG@$BASE" --no-audit --no-fund --loglevel=error >"$SANDBOX/npm.log" 2>&1 ||
+  die "cannot reset the sandbox to $BASE (see $SANDBOX/npm.log)"
+service "$TREE/lib/bin.js"
+wait_healthy || die "the drill service did not come back on $BASE"
+check "sandbox is back on $BASE" "$BASE" "$(version_at "$TREE")"
+check "forward update again, keeping the previous tree" 0 "$(updater --force)"
 service "$PREV/lib/bin.js" # the old process, still serving from the tree that was swapped out
 wait_healthy || die "the drill service did not start from the previous tree"
 pid_before=$(svc_pid)

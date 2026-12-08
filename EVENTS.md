@@ -4,6 +4,9 @@
 
 ## 2026-12-08
 
+- **决策 · 旧树保留到新版被确认，下一轮删掉**。「确认」不需要另加计时：记录（`journal`）本来就只在新版应答后才删，所以「记录不在、旧树还在」就是已确认的证据，`reconcile` 开头三行即可。清了之后回滚要走网络，但那时已经没有可回滚的目标。
+- **决策 · 关闭「精确判断 turn 在不在跑」**。查了证据：`/api/` 未鉴权 401；会话目录里只有日志和锁，没有状态；dsh-autoupdater 在进程内能拿 `agent/status`，但注释写明实测 turn 结束后 status 仍停留 `running`，它最后也退回 mtime。进程内外都没有更可靠的信号，重开条件是 dsh 暴露不随重启轮换的只读接口。
+- **更正 · Linux 版的工作量**。之前写「只有 `restart` 和服务状态查询两处」，实际 launchd 相关的有 7 处（`launchctl` 两处、`lsof`、`stat -f`、`date -j`、`ps -o lstart`、`osascript`）。没有机器可验证，降为不做。
 - **决策 · 状态变更按幂等性重写**。按「跑两遍会怎样、上一次在任何一点被杀会怎样」逐条过了一遍：① 原地 `npm i -g` 会在安装中途改运行中的树，被杀就留下半新半旧的目录；改成暂存加两次 rename，照 @henlii/dsh-update 的 `stagedNpmInstall` 和 `swapStagedTree`，第二次 rename 失败就把第一次挪回去。② 「装到一半」「换目录后重启前」「重启后没应答」三种被杀方式原来都没有记录；现在换目录到探测通过之间写 `journal`（from、to、旧 pid），下一次运行按磁盘和进程的现状决定：旧进程还在应答就撤销换目录，没人在应答就补做探测并回滚。③ 回滚原来要再跑一次 npm；现在旧树就是回滚来源，不碰网络，也顺手解决了「registry 不可用时回滚会失败」。④ 锁原来只看 pid 在不在；pid 被复用时会把活着的无关进程当成持锁者，现在还要求那个 pid 不比锁老。⑤ 记录和钉住的文件改成先写临时名再 rename。剃刀时砍掉的「暂存安装」和「快照回滚」又加回来了：当时砍它们是因为「只防一件事」，但幂等性要求每一步都可恢复，而它们正是让安装这一步可恢复的办法。代价是脚本从 199 行到 325 行，磁盘多占 1.4 GB。
 - **踩坑 · macOS 的 `ps` 没有 `etimes`**。第一版锁判定用 `ps -o etimes` 算进程年龄，Linux 常见，macOS 的 `ps` 不认；改成 `ps -o lstart` 加 `date -j -f` 换算成 epoch。
 - **踩坑 · launchd 释放 label 是异步的**。drill 里 `bootout` 之后立刻 `bootstrap` 同一个 label 会失败，报错只有一个笼统的「cannot bootstrap」；改成等 `launchctl print` 查不到 label 之后再 bootstrap。
