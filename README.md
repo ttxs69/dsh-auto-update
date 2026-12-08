@@ -15,6 +15,31 @@
 | npm 装到一半失败 | 目录半新半旧 | 版本从磁盘读回、跑一次 `bin.js --version` 才重启；没动到目录就不重启；下次运行补做 |
 | 机器上已经是更新的预发布版 | 被 `latest` 降级 | 只装严格更新的 semver |
 
+## 现有方案
+
+同一件事在 dsh 生态里已经有十来个项目在做（2026-12-08 查 npm、GitHub 代码搜索、两份 awesome 列表和 mydsh.dev 目录）。本仓库不是第一个。star 最高的是 dsh-update-checker（23）和 dsh-daemon（11）；近 30 天下载量最高的是 dsh-update-checker（5770）和 dsh-update-status（3059）。
+
+| 项目 | 无人值守 | 重启方式 | 回滚 | 空闲判断 |
+| --- | --- | --- | --- | --- |
+| [dsh-update-checker](https://github.com/Airmetro/dsh-update-checker) | 否，一键 | 自带看门狗脚本，杀 PID 加端口 | `@deepseek-ai` 整树快照，可离线 | 无 |
+| [dsh-daemon](https://github.com/chenkai2/dsh-daemon) | 只更新它自己 | launchd、systemd 或 cron 看门狗 | 无 | 无 |
+| [dsh-update-status](https://github.com/idoall/dsh-update-status) | 否，只给命令 | 生成 launchd 或 systemd 用户服务，受监督重启 | 无 | 重启前列出在跑的东西 |
+| [dsh-self-upgrade](https://github.com/raomaiping-hash/dsh-self-upgrade) | 是，每 30 分钟 | `systemd-run` 加免密 sudo | 不支持 | 无后台任务，会话日志 2 分钟无写入 |
+| [dsh-autoupdater](https://github.com/niubi6668889595/dsh-autoupdater) | 是，四种调度 | 免密 `sudo systemctl restart`；探测不到 systemd（含 macOS）就只暂存 | 无 | 会话日志 2 分钟无写入，无运行中 Agent |
+| [dsh-autoupdate](https://github.com/lc23313/dsh-autoupdate) | 可选，默认手动 | 不重启，dsh 退出时由脱机 helper 应用 | 有，双重校验后回滚 | 无 |
+| [dsh-update-safe](https://github.com/zudazhuang/dsh-update-safe) | 是，每日时段，默认关 | 监督脚本 | 快照恢复 | 空闲够久，源码干净 |
+| [@henlii/dsh-update](https://github.com/henlii/dsh-plugins) | 否 | systemd 或其他 | 暂存换目录 | 无 |
+| [dsh-restart-autostart](https://github.com/felixpu/dsh-restart-autostart) | 否 | launchd、systemd 或 Windows 服务 | 先安全模式隔离插件，再回滚本体 | 无 |
+| [dsh-upgrade-guard](https://github.com/wqx11235/dsh-upgrade-guard) | 不更新，只做升级前后的检查 | 切端口前在测试端口冒烟 | 无 | 无 |
+
+和它们相比，本仓库的区别只有三点：
+
+1. **不是 dsh 插件**。宿主的插件契约在 0.1.x 到 0.2.x 之间多次破坏（dsh-upgrade-guard 的 README 列了五个版本），插件式更新器自己也可能起不来。这里是宿主外的 sh 加 launchd，不往宿主里装第三方代码。
+2. **无人值守，而且在 macOS 上真的重启**。dsh-self-upgrade 和 dsh-autoupdater 靠免密 sudo 的 systemd 重启，探测不到 systemd（macOS 就是）就只暂存不重启；dsh-update-status 能生成 launchd 服务做受监督重启，但不更新本体。
+3. **不需要 sudo**，也不写系统级配置。
+
+其余的点子（会话日志 mtime 判断空闲、装完校验、失败回滚、钉住坏版本、helper 活过重启）都有人做过。能抄的四条记在 [TODO.md](TODO.md)。
+
 ## 一次运行做什么
 
 1. 服务没加载或没在跑：什么都不做，退出。
@@ -122,6 +147,7 @@ DSH_UPDATE_LABEL=com.example.dsh-web ./install.sh
 
 - 空闲判断是文件 mtime。超过 `DSH_UPDATE_IDLE_MIN` 没有任何写入的长任务会被打断；触发间隔短于这个值的定时任务会让更新一直 pending（通知一次，或 `run --force`）。
 - 健康检查只到「HTTP 墙返回 401 或 200，端口属于一个新的 dsh 进程」。新版能启动但插件坏掉，不会回滚。
+- 安装是原地 `npm i -g`，校验只有版本和 `bin.js --version`。npm 中断或树缺前端资源时，可能得到版本正确但页面白屏的安装（@henlii/dsh-update 记录过真实事故）。改进见 [TODO.md](TODO.md)。
 - 回滚靠 npm 缓存（`--prefer-offline`）或 registry。两者都不可用时服务会停，日志记 `CRITICAL` 并发通知。
 - 通知是 macOS 本地通知（best effort）。人在外面时看 `status` 或日志。
 - 只管 `dsh web`。TUI、headless 之类不受影响。

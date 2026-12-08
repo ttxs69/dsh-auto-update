@@ -15,5 +15,11 @@
 | 推迟超过阈值后发一次 macOS 通知 | 可用 | `dsh-update.sh` `defer`、`notify` | 人工（`osascript`，best effort） |
 | 一键安装：渲染 plist、装脚本、加载 job | 可用 | `install.sh` | `--dry-run` 加 `plutil -lint`；本机实装 |
 | 端到端验证：真 npm 安装、真 launchd、真 dsh web | 可用 | `drill.sh`、`drill/health-seam.sh`、`drill/npm-fake.sh` | 2026-12-07 全绿（macOS 26.5.1 arm64） |
+| 与现有方案的差异 | 可用 | `README.md`「现有方案」 | 2026-12-08 调研，见 EVENTS |
+| 装完校验整棵树：版本、前端入口和它引用的本地资源 | 计划 | — | — |
+| 暂存安装再换目录，替代原地 `npm i -g` | 计划 | — | — |
+| 回滚用本地快照，不依赖 registry | 计划 | — | — |
+| 连续失败熔断 | 计划 | — | — |
+| 宿主起不来时先安全模式隔离插件 | 计划 | — | — |
 | Linux / systemd timer | 计划 | — | — |
 | 精确判断有没有 turn 在跑，替代 mtime | 计划 | — | — |
