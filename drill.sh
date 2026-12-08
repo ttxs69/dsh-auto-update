@@ -8,8 +8,8 @@
 # Nothing under ~/.dsh is touched: DSH_HOME and the npm prefix point into a temp dir, and the updater is
 # only ever called as "dsh-update.sh run" with those two variables set.
 #
-# Needs macOS with launchd, node, npm, curl, lsof and the npm registry. It installs four real dsh versions
-# (1.4 GB unpacked each) and takes about five minutes.
+# Needs macOS with launchd, node, npm, curl, lsof and the npm registry. Four real dsh installs (1.4 GB
+# unpacked each) and about five minutes.
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -27,6 +27,7 @@ ok() { pass=$((pass + 1)); echo "PASS  $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL  $1"; }
 check() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: expected '$2', got '$3'"; fi; }
 logged() { if grep -qF -- "$2" "$LOG" 2>/dev/null; then ok "$1"; else bad "$1: log has no '$2'"; fi; }
+gone() { if [ -e "$1" ]; then bad "$2: $1 still exists"; else ok "$2"; fi; }
 gate() { [ "$fail" = 0 ] || { echo "stopping: an earlier phase failed"; exit 1; }; }
 
 [ "$(uname -s)" = Darwin ] || die "macOS only: the drill drives launchd"
@@ -34,10 +35,11 @@ gate() { [ "$fail" = 0 ] || { echo "stopping: an earlier phase failed"; exit 1; 
 NODE=$(command -v node 2>/dev/null || true)
 NPM=$(command -v npm 2>/dev/null || true)
 [ -n "$NODE" ] && [ -n "$NPM" ] || die "node and npm must be on PATH"
-if launchctl print "$TARGET" >/dev/null 2>&1; then die "$LABEL is already loaded"; fi
+launchctl bootout "$TARGET" >/dev/null 2>&1 || true # a drill that was killed earlier may have left it loaded
 if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then die "port $PORT is in use"; fi
 
 SANDBOX=$(mktemp -d /tmp/dsh-update-drill.XXXXXX) || die "cannot create the sandbox"
+find /tmp/ -maxdepth 1 -name 'dsh-update-drill.*' -mmin +180 -exec rm -rf {} + 2>/dev/null || true # killed drills
 cleanup() {
   launchctl bootout "$TARGET" >/dev/null 2>&1 || true
   if [ "${KEEP:-0}" = 1 ]; then
@@ -54,15 +56,16 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 PREFIX="$SANDBOX/prefix"
-PKGJSON="$PREFIX/lib/node_modules/@deepseek-ai/dsh/package.json"
 TREE="$PREFIX/lib/node_modules/@deepseek-ai/dsh"
+PREV="$PREFIX/lib/node_modules/@deepseek-ai/.dsh-update-previous"
+STAGE="$PREFIX/lib/node_modules/@deepseek-ai/.dsh-update-staging"
 DIST="$TREE/node_modules/@deepseek-ai/dsh-web-frontend/dist"
 HOME_DIR="$SANDBOX/home"
 LOG="$HOME_DIR/logs/update.log"
 mkdir -p "$PREFIX/bin" "$HOME_DIR/sessions" "$HOME_DIR/logs"
 ln -s "$NODE" "$PREFIX/bin/node"
 ln -s "$NPM" "$PREFIX/bin/npm"
-printf '#!/bin/sh\nexit 0\n' >"$PREFIX/bin/osascript" # the rollback phase must not put a notification on the real desktop
+printf '#!/bin/sh\nexit 0\n' >"$PREFIX/bin/osascript" # the rollback phases must not notify the real desktop
 chmod 700 "$PREFIX/bin/osascript"
 export PATH="$(dirname "$NODE"):$PATH"
 export DSH_HOME="$HOME_DIR"
@@ -71,7 +74,7 @@ export DSH_UPDATE_LABEL="$LABEL"
 export DSH_UPDATE_PORT="$PORT"
 
 # The functions under test come out of the script itself, so there is no second copy to drift.
-for fn in installed newer tree_ok; do
+for fn in version_at tree_complete tree_ok newer; do
   awk -v fn="$fn" '$0 ~ "^" fn "\\(\\)" {f=1} f{print} f&&/^}/{exit}' "$UPDATER"
 done >"$SANDBOX/fns.sh"
 . "$SANDBOX/fns.sh"
@@ -96,36 +99,8 @@ updater() { # [args]: prints the exit status; the log is truncated first
 
 svc_pid() { launchctl print "$TARGET" 2>/dev/null | sed -n 's/^[[:space:]]*pid = //p' | head -1; }
 
-echo "== setup =="
-TARGET_VERSION=$("$NPM" view "$PKG@latest" version 2>/dev/null)
-[ -n "$TARGET_VERSION" ] || die "cannot read latest from the registry"
-BASE=""
-"$NPM" view "$PKG" versions --json 2>/dev/null |
-  "$NODE" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const v of JSON.parse(s))console.log(v)})' >"$SANDBOX/versions.txt"
-while read -r v; do
-  if newer "$TARGET_VERSION" "$v"; then BASE="$v"; fi
-done <"$SANDBOX/versions.txt"
-[ -n "$BASE" ] || die "no published version is older than $TARGET_VERSION"
-echo "base $BASE, target $TARGET_VERSION, port $PORT, label $LABEL"
-
-"$NPM" i -g --prefix "$PREFIX" "$PKG@$BASE" --no-audit --no-fund --loglevel=error >"$SANDBOX/npm.log" 2>&1 ||
-  die "cannot install $BASE into the sandbox (see $SANDBOX/npm.log)"
-check "sandbox holds $BASE" "$BASE" "$(installed)"
-
-cat >"$SANDBOX/service.sh" <<EOF
-#!/bin/sh
-# drill service: dsh web, except that it refuses to boot the version named in $SANDBOX/fail-on
-v=\$("$NODE" -p "require('$PKGJSON').version" 2>/dev/null)
-if [ -n "\$(cat '$SANDBOX/fail-on' 2>/dev/null)" ] && [ "\$v" = "\$(cat '$SANDBOX/fail-on')" ]; then
-  echo "drill: simulated boot failure on \$v" >&2
-  exit 1
-fi
-exec "$NODE" "$TREE/lib/bin.js" --profile web --no-open --port $PORT
-EOF
-chmod 700 "$SANDBOX/service.sh"
-: >"$SANDBOX/fail-on"
-
-cat >"$SANDBOX/service.plist" <<EOF
+service() { # bin [fail_on]: load the drill service on that tree; it refuses to boot the version fail_on
+  cat >"$SANDBOX/service.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -135,7 +110,7 @@ cat >"$SANDBOX/service.plist" <<EOF
     <key>ProgramArguments</key>
     <array>
         <string>/bin/sh</string>
-        <string>$SANDBOX/service.sh</string>
+        <string>$HERE/drill/service.sh</string>
     </array>
     <key>WorkingDirectory</key>
     <string>$SANDBOX</string>
@@ -149,6 +124,14 @@ cat >"$SANDBOX/service.plist" <<EOF
         <string>$(dirname "$NODE"):/usr/bin:/bin:/usr/sbin:/sbin</string>
         <key>LANG</key>
         <string>en_US.UTF-8</string>
+        <key>DRILL_NODE</key>
+        <string>$NODE</string>
+        <key>DRILL_BIN</key>
+        <string>$1</string>
+        <key>DRILL_FAIL_ON</key>
+        <string>${2:-}</string>
+        <key>DRILL_PORT</key>
+        <string>$PORT</string>
     </dict>
     <key>KeepAlive</key>
     <dict>
@@ -164,7 +147,31 @@ cat >"$SANDBOX/service.plist" <<EOF
 </dict>
 </plist>
 EOF
-launchctl bootstrap "$DOMAIN" "$SANDBOX/service.plist" >/dev/null 2>&1 || die "cannot bootstrap the drill service"
+  launchctl bootout "$TARGET" >/dev/null 2>&1 || true
+  i=0 # launchd releases the label asynchronously; bootstrapping before that fails with a vague error
+  while [ "$i" -lt 50 ] && launchctl print "$TARGET" >/dev/null 2>&1; do
+    i=$((i + 1))
+    sleep 0.1
+  done
+  launchctl bootstrap "$DOMAIN" "$SANDBOX/service.plist" >/dev/null 2>&1 || die "cannot bootstrap the drill service (see launchctl print $TARGET)"
+}
+
+echo "== setup =="
+TARGET_VERSION=$("$NPM" view "$PKG@latest" version 2>/dev/null)
+[ -n "$TARGET_VERSION" ] || die "cannot read latest from the registry"
+BASE=""
+"$NPM" view "$PKG" versions --json 2>/dev/null |
+  "$NODE" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const v of JSON.parse(s))console.log(v)})' >"$SANDBOX/versions.txt"
+while read -r v; do
+  if newer "$TARGET_VERSION" "$v"; then BASE="$v"; fi
+done <"$SANDBOX/versions.txt"
+[ -n "$BASE" ] || die "no published version is older than $TARGET_VERSION"
+echo "base $BASE, target $TARGET_VERSION, port $PORT, label $LABEL"
+
+"$NPM" i -g --prefix "$PREFIX" "$PKG@$BASE" --no-audit --no-fund --loglevel=error >"$SANDBOX/npm.log" 2>&1 ||
+  die "cannot install $BASE into the sandbox (see $SANDBOX/npm.log)"
+check "sandbox holds $BASE" "$BASE" "$(version_at "$TREE")"
+service "$TREE/lib/bin.js"
 wait_healthy || die "the drill service did not answer on :$PORT (see $SANDBOX/web.log)"
 ok "drill service answers on :$PORT"
 
@@ -192,12 +199,12 @@ gate
 : >"$HOME_DIR/sessions/session.fake"
 check "exit status 0" 0 "$(updater)"
 logged "log says deferring" "deferring"
-check "tree is still $BASE" "$BASE" "$(installed)"
+check "tree is still $BASE" "$BASE" "$(version_at "$TREE")"
 check "status says the update is waiting" "update pending: $BASE -> $TARGET_VERSION, waiting for 120 quiet minutes" "$("$UPDATER" status | sed -n 's/^state  *//p')"
 rm -f "$HOME_DIR/sessions/session.fake"
 if [ "${QUICK:-0}" = 1 ]; then
   echo
-  echo "QUICK: phases 3 to 8 skipped; run without QUICK before shipping"
+  echo "QUICK: phases 3 to 11 skipped; run without QUICK before shipping"
   echo "passed $pass, failed $fail"
   [ "$fail" = 0 ] || exit 1
   exit 0
@@ -205,30 +212,22 @@ fi
 
 echo "== 3. a version that does not answer is rolled back and pinned =="
 gate
-echo "$TARGET_VERSION" >"$SANDBOX/fail-on"
+service "$TREE/lib/bin.js" "$TARGET_VERSION"
 check "exit status 1" 1 "$(updater --force)"
 logged "log says rolled back and pinned" "putting $BASE back and pinning $TARGET_VERSION"
-check "tree is $BASE" "$BASE" "$(installed)"
-check "pinned file holds the version and the reason" "$TARGET_VERSION the service did not answer after restart" "$(sed -E 's/ \([0-9-]+ [0-9:]+\)$//' "$HOME_DIR/update/pinned" 2>/dev/null)"
+check "tree is $BASE" "$BASE" "$(version_at "$TREE")"
+check "pinned file holds the version, the previous one and the reason" "$TARGET_VERSION $BASE the service did not answer after restart" "$(sed -E 's/ \([0-9-]+ [0-9:]+\)$//' "$HOME_DIR/update/pinned" 2>/dev/null)"
+gone "$PREV" "previous tree was swapped back, not left on disk"
 if wait_healthy; then ok "service answers after the rollback"; else bad "service does not answer after the rollback"; fi
 
 echo "== 4. a pinned version is not retried =="
 gate
 check "exit status 0" 0 "$(updater)"
 logged "log says pinned" "is pinned after a failed update"
-check "tree is still $BASE" "$BASE" "$(installed)"
+check "tree is still $BASE" "$BASE" "$(version_at "$TREE")"
 check "status says pinned" "$TARGET_VERSION is pinned after a failed update" "$("$UPDATER" status | sed -n 's/^state  *//p')"
 
-echo "== 5. an interrupted npm install is not installed over =="
-gate
-rm -f "$HOME_DIR/update/pinned"
-mkdir "$PREFIX/lib/node_modules/@deepseek-ai/.dsh-interrupted"
-check "exit status 1" 1 "$(updater --force)"
-logged "log says refusing" "refusing to install over it"
-check "tree is still $BASE" "$BASE" "$(installed)"
-rmdir "$PREFIX/lib/node_modules/@deepseek-ai/.dsh-interrupted"
-
-echo "== 6. the tree check rejects an incomplete frontend =="
+echo "== 5. the tree check rejects an incomplete frontend =="
 gate
 asset=$(ls "$DIST"/assets/index-*.js | head -1)
 mv "$asset" "$asset.bak"
@@ -240,18 +239,71 @@ mv "$DIST/index.html.bak" "$DIST/index.html"
 if tree_ok "$BASE"; then ok "tree_ok accepts the complete tree"; else bad "tree_ok rejects the complete tree"; fi
 check "tree_ok rejects a wrong version" no "$(tree_ok "$TARGET_VERSION" && echo yes || echo no)"
 
-echo "== 7. --force installs the new version and restarts =="
+echo "== 6. --force installs the new version and restarts =="
 gate
-: >"$SANDBOX/fail-on"
+service "$TREE/lib/bin.js"
 echo "0.0.0-stale" >"$HOME_DIR/update/pinned"
 pid_before=$(svc_pid)
 check "exit status 0" 0 "$(updater --force)"
 logged "log says the new version is live" "OK: $TARGET_VERSION is live"
-check "tree is $TARGET_VERSION" "$TARGET_VERSION" "$(installed)"
+check "tree is $TARGET_VERSION" "$TARGET_VERSION" "$(version_at "$TREE")"
+check "the tree it replaced is kept for rollback" "$BASE" "$(version_at "$PREV")"
 if [ "$pid_before" != "$(svc_pid)" ]; then ok "service pid changed"; else bad "service pid did not change"; fi
-if [ -e "$HOME_DIR/update/pinned" ]; then bad "stale pin left behind"; else ok "stale pin cleared"; fi
+gone "$HOME_DIR/update/pinned" "stale pin cleared"
+gone "$HOME_DIR/update/journal" "journal removed"
 
-echo "== 8. a run started by hand reads the machine settings from the config file =="
+echo "== 7. a run killed between the swap and the restart is undone =="
+gate
+service "$PREV/lib/bin.js" # the old process, still serving from the tree that was swapped out
+wait_healthy || die "the drill service did not start from the previous tree"
+pid_before=$(svc_pid)
+echo "$BASE $TARGET_VERSION $pid_before" >"$HOME_DIR/update/journal"
+: >"$HOME_DIR/sessions/session.fake" # busy, so the run does not start the update again
+check "exit status 0" 0 "$(updater)"
+logged "log says the swap was undone" "undid the swap"
+check "tree is $BASE again" "$BASE" "$(version_at "$TREE")"
+check "service pid unchanged" "$pid_before" "$(svc_pid)"
+gone "$HOME_DIR/update/journal" "journal removed"
+gone "$PREV" "previous tree moved back"
+rm -f "$HOME_DIR/sessions/session.fake"
+
+echo "== 8. a run killed after the restart, with the new version not answering, is rolled back =="
+gate
+check "forward update again" 0 "$(updater --force)"
+echo "$BASE $TARGET_VERSION 1" >"$HOME_DIR/update/journal"
+service "$TREE/lib/bin.js" "$TARGET_VERSION" # from here on the target refuses to boot
+check "exit status 1" 1 "$(updater)"
+logged "log says rolled back" "putting $BASE back"
+check "tree is $BASE" "$BASE" "$(version_at "$TREE")"
+check "pinned file holds the reason" "$TARGET_VERSION $BASE the service did not answer after restart" "$(sed -E 's/ \([0-9-]+ [0-9:]+\)$//' "$HOME_DIR/update/pinned" 2>/dev/null)"
+if wait_healthy; then ok "service answers after the rollback"; else bad "service does not answer after the rollback"; fi
+gone "$HOME_DIR/update/journal" "journal removed"
+
+echo "== 9. a run killed during the swap leaves the previous tree to be put back =="
+gate
+mv "$TREE" "$PREV"
+mkdir -p "$STAGE/lib/node_modules/@deepseek-ai/dsh"
+echo "$BASE $TARGET_VERSION 1" >"$HOME_DIR/update/journal"
+: >"$HOME_DIR/sessions/session.fake"
+check "exit status 0" 0 "$(updater)"
+logged "log says the previous tree was put back" "put the previous one back"
+check "tree is $BASE" "$BASE" "$(version_at "$TREE")"
+gone "$STAGE" "staging removed"
+gone "$HOME_DIR/update/journal" "journal removed"
+rm -f "$HOME_DIR/sessions/session.fake"
+
+echo "== 10. a stale lock is taken, and a second run changes nothing =="
+gate
+mkdir "$HOME_DIR/update/lock"
+echo 999999 >"$HOME_DIR/update/lock/pid"
+check "a stale lock does not stop the run" 0 "$(updater)"
+gone "$HOME_DIR/update/lock" "stale lock removed"
+first=$(tail -n 1 "$LOG" | cut -d' ' -f3-)
+check "a second run changes nothing" 0 "$(updater)"
+check "and says the same" "$first" "$(tail -n 1 "$LOG" | cut -d' ' -f3-)"
+check "tree unchanged" "$BASE" "$(version_at "$TREE")"
+
+echo "== 11. a run started by hand reads the machine settings from the config file =="
 gate
 printf 'DSH_UPDATE_LABEL=%s\nDSH_UPDATE_PREFIX=%s\nDSH_UPDATE_PORT=%s\n' "$LABEL" "$PREFIX" "$PORT" >"$HOME_DIR/update/env"
 check "status finds the service without environment variables" "$LABEL: running" "$(env -u DSH_UPDATE_LABEL -u DSH_UPDATE_PREFIX -u DSH_UPDATE_PORT "$UPDATER" status | sed -n 's/^service  *//p')"
