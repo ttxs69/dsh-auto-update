@@ -4,7 +4,7 @@
 
 ## 2026-12-08
 
-- **用 Rust 重写**（`PENDING_HASH6`）：`dsh-update-rs/src/main.rs`，一个 450 KB 的二进制，子命令 `run`、`status`，另加两个只读探针 `newer`、`tree-ok` 给 drill 用。行为和磁盘约定与 sh 版完全一致，升级不用迁移状态。退出码多态换成 `enum Applied`，`$?` 覆盖那类 bug 从根上没了；semver 交给 crate；锁判定不再解析 `ps` 的输出。drill 加 `UPDATER` 变量和 `IS_SH` 分支，两个版本跑同一套 62 条断言，都全绿。`install.sh` 改成用 cargo 编译、装二进制、删掉旧的 sh 入口。本机已换成二进制。sh 版停用保留一个版本周期。
+- **用 Rust 重写**（`547fd4f`）：`dsh-update-rs/src/main.rs`，一个 450 KB 的二进制，子命令 `run`、`status`，另加两个只读探针 `newer`、`tree-ok` 给 drill 用。行为和磁盘约定与 sh 版完全一致，升级不用迁移状态。退出码多态换成 `enum Applied`，`$?` 覆盖那类 bug 从根上没了；semver 交给 crate；锁判定不再解析 `ps` 的输出。drill 加 `UPDATER` 变量和 `IS_SH` 分支，两个版本跑同一套 62 条断言，都全绿。`install.sh` 改成用 cargo 编译、装二进制、删掉旧的 sh 入口。本机已换成二进制。sh 版停用保留一个版本周期。
 - **安装回到一条命令**（`964ce2a`）：`install.sh` 只问 dsh web 的 launchd label，自己找 node、npm、前缀，渲染 plist，加载 job，当场跑一次检查再打印 `status`。
 - **TODO 清零**（`c0683ba`）：旧树的清理策略做掉；「精确判断 turn 在不在跑」关闭；Linux 版降为不做。
 - **按幂等性重写状态变更**（`79a27ed`）：暂存加两次 rename、`journal`、对账步骤、陈旧锁按「pid 不比锁老」判定。
