@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Everything that needs no launchd: the Rust build with warnings as errors, the shell syntax, and the
+  # binary's two read-only probes (pure logic, no service).
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          # rust-toolchain.toml names the channel; rustup installs exactly that one.
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Build with warnings as errors
+        run: cargo build --release --locked
+        working-directory: dsh-update-rs
+
+      - name: Clippy with warnings as errors
+        run: cargo clippy --release --locked -- -D warnings
+        working-directory: dsh-update-rs
+
+      - name: Format
+        run: cargo fmt --check
+        working-directory: dsh-update-rs
+
+      - name: Shell syntax
+        run: for f in dsh-update.sh drill.sh drill/service.sh install.sh; do sh -n "$f"; done
+
+      - name: The binary's read-only probes
+        run: |
+          B=dsh-update-rs/target/release/dsh-update
+          $B newer 0.2.2-rc.10 0.2.2-rc.9
+          $B newer 0.2.2 0.2.2-rc.5
+          ! $B newer 0.2.2-rc.5 0.2.3-alpha.4
+          ! $B newer 0.2.2-rc.5 0.2.2-rc.5
+          ! $B tree-ok / 0.2.2-rc.5
+          echo "probes: ok"
+
+  # The drill drives launchd and boots a real dsh web, so it needs macOS. It installs about 3 GB of dsh
+  # and takes about ten minutes, which is why it runs on pull requests and by hand, not on every push.
+  drill:
+    needs: build
+    # Not on push to main: build is the gate there, and this job costs ten minutes and 3 GB a run.
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Build the binary
+        run: cargo build --release --locked
+        working-directory: dsh-update-rs
+
+      - name: Drill against the binary
+        run: UPDATER=$PWD/dsh-update-rs/target/release/dsh-update ./drill.sh
+
+      - name: Drill log on failure
+        if: failure()
+        run: |
+          echo "launchd labels left behind:"; launchctl list | grep dsh || true
+          echo "sandboxes left behind:"; ls -d /tmp/dsh-update-drill.* 2>/dev/null || true
+          for d in /tmp/dsh-update-drill.*; do [ -d "$d" ] && { echo "== $d/web.log"; tail -n 40 "$d/web.log"; echo "== $d/npm.log"; tail -n 20 "$d/npm.log"; }; done
