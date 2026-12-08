@@ -2,6 +2,13 @@
 
 带日期的事件日志：发布、故障、外部事件、关键决策。只追加，不改写。
 
+## 2026-12-09
+
+- **踩坑 · 工作流里 `curl … | sh` 装 rustup 会 `exec` 掉那一步的 shell**。第一次 CI 的 `build` 21 秒就 success，API 里只记了两步、第二步 `conclusion` 是 `null`。日志里 `Rust is installed now` 之后紧接着就是 `cargo:rerun-if-env-changed`，说明后面的步骤全并在同一步里跑，`GITHUB_PATH` 那行根本没执行，job 能过是因为 `ubuntu-latest` 镜像本来就带 cargo。改法：不装任何东西，靠 `rust-toolchain.toml` 让 `cargo` 第一次用时自己装钉死的那一版。好处是钉版本只在仓库里一处，本地和 CI 不可能漂；坏处是第一次 `cargo` 调用多花十几秒下载。
+- **踩坑 · `macos-latest` 在托管 runner 上排不上队**。第一次 `workflow_dispatch` 的 `drill` 等了十五分钟被取消，零步执行，注解写「The job was not acquired by Runner of type hosted even after multiple attempts」，另一条 notice 说 arm64 容量受限。换成 `macos-15` 第二次就排上了（实际分到的还是 `aarch64-apple-darwin`）。`timeout-minutes` 从 40 提到 60，因为排队时间算在里面。
+- **决策 · `drill` 不在每次 push 上跑**。它一次要装 3 GB、跑十分钟，还要排 macOS 队列；`build` 五步几十秒，够当每次 push 的门。改 `main.rs` 的人本地先跑 `UPDATER=… ./drill.sh`，CI 上的 `drill` 是 PR 上的最后一道。
+- **决策 · CI 把 clippy 和 fmt 也当门**。`AGENTS.md` 之前写「零警告才算过」，但只有 `cargo build` 的警告会被看到；clippy 的 16 条和 rustfmt 的 288 行重排是配置 CI 时才清的。
+
 ## 2026-12-08
 
 - **决策 · 用 Rust 重写 sh 版**。起因是用户说「shell 太脆弱了」，查了账：`fail()` 里 `rm` 覆盖了 `apply` 的 `$?`，CRITICAL 分支永远走不到（先在 sh 上修了两行装到本机）；`ps -o etimes` 在 macOS 不存在；`date -j -f` 换算 `lstart`；返回码 0/1/2 在三处调用方各自解码；函数写全局变量。这些在 Rust 里分别是 `Result` / `enum`、不需要（锁按 `ps -o lstart` 换算一次，类型化）、一个 crate、真正的 `let`。重写不加功能，磁盘约定不变，所以本机升级时状态不用迁移。drill 不改断言，只加一个 `UPDATER` 变量，两个版本跑同一套 62 条。代价：二进制要信任构建产物，`install.sh` 从源码编译来缩小这个代价。

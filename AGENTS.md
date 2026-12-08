@@ -18,12 +18,15 @@
 ## 质量门（唯一入口）
 
 ```sh
-(cd dsh-update-rs && cargo build --release)   # 零警告才算过
+(cd dsh-update-rs && cargo build --release --locked)   # 零警告才算过
+(cd dsh-update-rs && cargo clippy --release --locked -- -D warnings && cargo fmt --check)
 sh -n dsh-update.sh drill.sh drill/service.sh install.sh
 QUICK=1 ./drill.sh                             # 约 2 分钟：改的时候快速反馈，不算全绿
 ./drill.sh                                     # 约 10 分钟，临时占约 3 GB；测 sh 版
 UPDATER=$PWD/dsh-update-rs/target/release/dsh-update ./drill.sh   # 测二进制；改了 main.rs 必须全绿
 ```
+
+CI 跑的是上面同一组命令（`.github/workflows/ci.yml`）：`build` 每次 push，`drill` 在 PR 和手动。`drill` 在 CI 上一次十分钟加排队，所以本地改完先自己跑，别拿 CI 当第一次反馈。
 
 ## 跟踪文档
 

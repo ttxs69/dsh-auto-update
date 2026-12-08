@@ -127,6 +127,22 @@ log          /Users/you/.dsh/logs/update.log
 
 已跑通的环境：macOS 26.5.1（arm64）、rustc 1.100.1、node v26.7.0、npm 11.19.0、dsh 0.2.2-rc.4 升 0.2.2-rc.5。全量 drill 约 10 分钟；临时目录最多两份 dsh 解包，约 3 GB，结束后删除（`KEEP=1` 保留）。
 
+## 持续集成
+
+`.github/workflows/ci.yml` 有两个 job：
+
+| job | 什么时候跑 | 在哪 | 做什么 |
+| --- | --- | --- | --- |
+| `build` | 每次 push 和 PR | ubuntu | 按 `rust-toolchain.toml` 装钉死的 rustc（`1.100.1`，带 rustfmt 和 clippy），`cargo build`、`clippy -D warnings`、`fmt --check` 都 `--locked`；`sh -n` 四个脚本；跑二进制的两个只读探针 |
+| `drill` | PR 和手动（`gh workflow run ci.yml`） | `macos-15` | 起 `drill.sh`，真 launchd、真 dsh web，约十分钟 |
+
+`build` 是每次 push 的门；`drill` 不在每次 push 上跑，因为它一次要装 3 GB、跑十分钟。本地改了 `main.rs` 之后自己跑 `UPDATER=… ./drill.sh`，别等 CI。
+
+两个坑，都踩过：
+
+- 不要在工作流里 `curl … | sh` 装 rustup。安装脚本会 `exec` 掉那一步的 shell，后面的 `GITHUB_PATH` 那行根本没跑，job 却显示 success，因为它用的是镜像里本来就有的 cargo。runner 自带 rustup，`rust-toolchain.toml` 让 `cargo` 第一次跑时装精确的那一版，本地和 CI 不可能漂。
+- `macos-latest` 在托管 runner 上排不上队：第一次 dispatch 十五分钟后被取消，注解是「The job was not acquired by Runner of type hosted even after multiple attempts」，GitHub 自己说是 arm64 容量问题。`macos-15` 第一次就排上了。
+
 ## 目录
 
 ```

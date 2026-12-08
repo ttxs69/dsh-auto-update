@@ -16,7 +16,8 @@
 | `status` 一行给结论和下一步，previous 带体积 | 可用 | `status`、`state_line` | `drill.sh` 阶段 2、4、6b |
 | 手动运行从 `~/.dsh/update/env` 读机器设置 | 可用 | `Settings::load` | `drill.sh` 阶段 11 |
 | 一条命令安装：自己找 label，编译，渲染 plist，加载 job，当场跑一次 | 可用 | `install.sh` | 本机实装 |
-| 端到端验证：真 npm 安装、真 launchd、真 dsh web；同一套断言测 sh 和二进制 | 可用 | `drill.sh`、`drill/service.sh` | 2026-12-08 两个版本各 62 条全绿 |
+| 端到端验证：真 npm 安装、真 launchd、真 dsh web；同一套断言测 sh 和二进制 | 可用 | `drill.sh`、`drill/service.sh` | 2026-12-08 两个版本各 62 条全绿；2026-12-09 在 GitHub 的 macOS runner 上 62 条全绿 |
+| CI：每次 push 做 build / clippy / fmt / sh -n / 探针，PR 和手动跑 drill | 可用 | `.github/workflows/ci.yml`、`dsh-update-rs/rust-toolchain.toml` | run 48105517109：build 和 drill 都 success |
 | 与现有方案的差异 | 可用 | `README.md`「现有方案」 | 2026-12-08 调研，见 EVENTS |
 | 精确判断有没有 turn 在跑，替代 mtime | 不做 | — | 进程内外都没有比 mtime 更可靠的信号，见 TODO |
 | Linux / systemd timer | 不做 | — | 没有机器可验证，见 TODO |

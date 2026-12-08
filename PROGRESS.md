@@ -2,6 +2,10 @@
 
 已完成的工作，按时间倒序。每条带 commit，细节看 commit 本身；待办看 [TODO.md](TODO.md)，功能清单看 [FEATURES.md](FEATURES.md)，带日期的事件看 [EVENTS.md](EVENTS.md)。
 
+## 2026-12-09
+
+- **GitHub CI**（`93b8cf9`、`f59a372`、`626d976`）：`build` 在 ubuntu 上每次 push 跑，`drill` 在 `macos-15` 上 PR 和手动跑。钉版本靠 `rust-toolchain.toml`，工作流里不装任何东西。顺带把 clippy 的 16 条清掉、`cargo fmt` 过了一遍，本地 drill 仍 62 条。CI 上的 drill 第一次排不上队被取消，换 `macos-15` 后 62 条全绿（run 48105517109）。
+
 ## 2026-12-08
 
 - **用 Rust 重写**（`547fd4f`）：`dsh-update-rs/src/main.rs`，一个 450 KB 的二进制，子命令 `run`、`status`，另加两个只读探针 `newer`、`tree-ok` 给 drill 用。行为和磁盘约定与 sh 版完全一致，升级不用迁移状态。退出码多态换成 `enum Applied`，`$?` 覆盖那类 bug 从根上没了；semver 交给 crate；锁判定不再解析 `ps` 的输出。drill 加 `UPDATER` 变量和 `IS_SH` 分支，两个版本跑同一套 62 条断言，都全绿。`install.sh` 改成用 cargo 编译、装二进制、删掉旧的 sh 入口。本机已换成二进制。sh 版停用保留一个版本周期。
