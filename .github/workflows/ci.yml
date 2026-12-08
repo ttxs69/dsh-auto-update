@@ -21,11 +21,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install the pinned Rust toolchain
-        run: |
-          # rust-toolchain.toml names the channel; rustup installs exactly that one.
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      # No install step: the runner ships rustup, and rust-toolchain.toml makes cargo install exactly the
+      # pinned channel (with rustfmt and clippy) the first time it runs in dsh-update-rs. Pinning lives in
+      # the repo, not in the workflow, so a local build and CI cannot drift.
 
       - name: Build with warnings as errors
         run: cargo build --release --locked
@@ -62,11 +60,6 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install the pinned Rust toolchain
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
