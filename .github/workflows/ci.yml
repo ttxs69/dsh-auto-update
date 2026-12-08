@@ -56,8 +56,11 @@ jobs:
     needs: build
     # Not on push to main: build is the gate there, and this job costs ten minutes and 3 GB a run.
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
-    timeout-minutes: 40
+    # macos-15 is an Intel image; the arm64 images (macos-latest, macos-14 and up) sit in a much longer
+    # queue on hosted runners and can time out before a machine is ever assigned. dsh ships x64 and arm64
+    # builds; the drill only needs one of them to boot.
+    runs-on: macos-15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
