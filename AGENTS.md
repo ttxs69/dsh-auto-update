@@ -1,11 +1,11 @@
 # AGENTS.md
 
-`dsh-auto-update`：让 macOS 上的 DSH 跟住 npm 通道版本、并安全重启 `dsh web` 的 launchd job。面向用户的事实以 [README.md](README.md) 为准；本文件只写在这个仓库里工作时要遵守的规则。
+`dsh-auto-update`：让 macOS 上的 DSH 跟住 npm `latest`、并安全重启 `dsh web` 的 launchd job。面向用户的事实以 [README.md](README.md) 为准；本文件只写在这个仓库里工作时要遵守的规则。
 
 ## 做任何改动前
 
 1. 读 [FEATURES.md](FEATURES.md) 找到要改的功能行，确认它由哪段代码、哪个 drill 阶段负责。
-2. 看 [TODO.md](TODO.md) 里是否已有相关待办或前置结论；有就沿用，不重新推导。
+2. 看 [TODO.md](TODO.md) 里是否已有相关待办、前置结论或「不做」的理由；有就沿用，不重新推导。
 
 ## 红线
 
@@ -16,7 +16,7 @@
 ## 质量门（唯一入口）
 
 ```sh
-sh -n dsh-update.sh install.sh drill.sh
+sh -n dsh-update.sh drill.sh
 ./drill.sh          # 约 5 分钟，临时占约 1.4 GB；改了 dsh-update.sh 必须全绿
 ```
 
