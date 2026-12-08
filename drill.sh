@@ -40,7 +40,10 @@ NODE=$(command -v node 2>/dev/null || true)
 NPM=$(command -v npm 2>/dev/null || true)
 [ -n "$NODE" ] && [ -n "$NPM" ] || die "node and npm must be on PATH"
 launchctl bootout "$TARGET" >/dev/null 2>&1 || true # a drill that was killed earlier may have left it loaded
-if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then die "port $PORT is in use"; fi
+if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
+  owner=$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t | head -1)
+  die "port $PORT is in use by pid $owner ($(ps -o command= -p "$owner" | cut -c1-80)); another drill, or a drill that was killed, is still running"
+fi
 
 SANDBOX=$(mktemp -d /tmp/dsh-update-drill.XXXXXX) || die "cannot create the sandbox"
 find /tmp/ -maxdepth 1 -name 'dsh-update-drill.*' -mmin +180 -exec rm -rf {} + 2>/dev/null || true # killed drills
@@ -188,10 +191,11 @@ ok "drill service answers on :$PORT"
 
 echo "== 1. semver order =="
 gate
-semver_ok=1
-t() {
+# One assertion per pair, so a failure names the pair. The expected column comes from semver precedence
+# (the requirement), written here by hand, not from the updater.
+t() { # candidate base expected
   if newer "$1" "$2"; then r=newer; else r=not-newer; fi
-  [ "$r" = "$3" ] || semver_ok=0
+  check "$1 vs $2" "$3" "$r"
 }
 t 0.2.2-rc.5 0.2.2-rc.4 newer
 t 0.2.2-rc.4 0.2.2-rc.5 not-newer
@@ -203,7 +207,6 @@ t 0.2.3-alpha.4 0.2.2-rc.5 newer
 t 0.2.2-rc.5 0.2.3-alpha.4 not-newer
 t 0.2.2-alpha.1 0.2.2-rc.1 not-newer
 t 0.3.0 0.2.9 newer
-check "newer follows semver precedence on 10 pairs" 1 "$semver_ok"
 
 echo "== 2. idle check defers while a session was just written =="
 gate
@@ -238,17 +241,40 @@ logged "log says pinned" "is pinned after a failed update"
 check "tree is still $BASE" "$BASE" "$(version_at "$TREE")"
 check "status says pinned and how to retry" "$TARGET_VERSION is pinned after a failed update; to retry it: rm $HOME_DIR/update/pinned" "$("$UPDATER" status | sed -n 's/^state  *//p')"
 
-echo "== 5. the tree check rejects an incomplete frontend =="
+echo "== 5. an incomplete tree on disk is never swapped in =="
 gate
-asset=$(ls "$DIST"/assets/index-*.js | head -1)
-mv "$asset" "$asset.bak"
-if tree_ok "$BASE"; then bad "tree_ok accepted a tree with a missing asset"; else ok "tree_ok rejects a missing asset"; fi
-mv "$asset.bak" "$asset"
-mv "$DIST/index.html" "$DIST/index.html.bak"
-if tree_ok "$BASE"; then bad "tree_ok accepted a tree without index.html"; else ok "tree_ok rejects a missing index.html"; fi
-mv "$DIST/index.html.bak" "$DIST/index.html"
-if tree_ok "$BASE"; then ok "tree_ok accepts the complete tree"; else bad "tree_ok rejects the complete tree"; fi
-check "tree_ok rejects a wrong version" no "$(tree_ok "$TARGET_VERSION" && echo yes || echo no)"
+# Driven through run, not through the tree check: the observable promise is that a tree missing a web
+# asset never ends up live. Make the previous tree incomplete and leave a journal that says the target
+# was being applied; the updater's only other way to a live tree would be the broken one, so it must
+# refuse, and the live path must be complete when the run ends.
+service "$TREE/lib/bin.js"
+rm -f "$HOME_DIR/update/pinned"
+check "forward update so a previous tree exists" 0 "$(updater --force)"
+asset=$(ls "$PREV/node_modules/@deepseek-ai/dsh-web-frontend/dist"/assets/index-*.js | head -1)
+rm "$asset" # the previous tree is now incomplete
+dead_pid=999999 # a pid that cannot be alive: the journal reads as "nobody was serving when it stopped"
+echo "$BASE $TARGET_VERSION $dead_pid" >"$HOME_DIR/update/journal"
+rc=$(updater)
+case "$rc" in
+  0|1) ok "run ends with a status callers branch on (got $rc)" ;;
+  *) bad "run ended with an unexpected status: $rc" ;;
+esac
+if [ -e "$TREE/node_modules/@deepseek-ai/dsh-web-frontend/dist/index.html" ] &&
+   [ -n "$(ls "$TREE/node_modules/@deepseek-ai/dsh-web-frontend/dist"/assets/index-*.js 2>/dev/null)" ]; then
+  ok "the live tree is complete when the run ends"
+else
+  bad "the live tree is incomplete after the run"
+fi
+# Restore a complete previous tree for the phases that follow.
+# Phase 6 needs a clean base to upgrade from, and the previous tree here is the one we broke; put the
+# sandbox back on the base the same way phase 7 does.
+rm -rf "$PREV"
+rm -f "$HOME_DIR/update/pinned" "$HOME_DIR/update/journal"
+"$NPM" i -g --prefix "$PREFIX" "$PKG@$BASE" --no-audit --no-fund --loglevel=error >"$SANDBOX/npm.log" 2>&1 ||
+  die "cannot reset the sandbox to $BASE (see $SANDBOX/npm.log)"
+service "$TREE/lib/bin.js"
+wait_healthy || die "the drill service did not come back on $BASE"
+check "sandbox is back on $BASE" "$BASE" "$(version_at "$TREE")"
 
 echo "== 6. --force installs the new version and restarts =="
 gate
@@ -306,7 +332,7 @@ rm -f "$HOME_DIR/sessions/session.fake"
 echo "== 8. a run killed after the restart, with the new version not answering, is rolled back =="
 gate
 check "forward update again" 0 "$(updater --force)"
-echo "$BASE $TARGET_VERSION 1" >"$HOME_DIR/update/journal"
+echo "$BASE $TARGET_VERSION $dead_pid" >"$HOME_DIR/update/journal"
 service "$TREE/lib/bin.js" "$TARGET_VERSION" # from here on the target refuses to boot
 check "exit status 1" 1 "$(updater)"
 logged "log says rolled back" "putting $BASE back"
@@ -319,7 +345,7 @@ echo "== 9. a run killed during the swap leaves the previous tree to be put back
 gate
 mv "$TREE" "$PREV"
 mkdir -p "$STAGE/lib/node_modules/@deepseek-ai/dsh"
-echo "$BASE $TARGET_VERSION 1" >"$HOME_DIR/update/journal"
+echo "$BASE $TARGET_VERSION $dead_pid" >"$HOME_DIR/update/journal"
 : >"$HOME_DIR/sessions/session.fake"
 check "exit status 0" 0 "$(updater)"
 logged "log says the previous tree was put back" "put the previous one back"
@@ -334,10 +360,13 @@ mkdir "$HOME_DIR/update/lock"
 echo 999999 >"$HOME_DIR/update/lock/pid"
 check "a stale lock does not stop the run" 0 "$(updater)"
 gone "$HOME_DIR/update/lock" "stale lock removed"
-first=$(tail -n 1 "$LOG" | cut -d' ' -f3-)
+pid_before=$(svc_pid)
+tree_before=$(version_at "$TREE")
+journal_before=$(cat "$HOME_DIR/update/journal" 2>/dev/null || echo none)
 check "a second run changes nothing" 0 "$(updater)"
-check "and says the same" "$first" "$(tail -n 1 "$LOG" | cut -d' ' -f3-)"
-check "tree unchanged" "$BASE" "$(version_at "$TREE")"
+check "tree unchanged" "$tree_before" "$(version_at "$TREE")"
+check "service pid unchanged" "$pid_before" "$(svc_pid)"
+check "journal unchanged" "$journal_before" "$(cat "$HOME_DIR/update/journal" 2>/dev/null || echo none)"
 
 echo "== 11. a run started by hand reads the machine settings from the config file =="
 gate

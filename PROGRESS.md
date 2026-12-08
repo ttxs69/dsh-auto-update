@@ -4,6 +4,7 @@
 
 ## 2026-12-09
 
+- **drill 按「测行为不测实现」重整**（`PENDING_HASH7`）：阶段 5 从直接调 `tree_ok` 改成通过 `run` 驱动，验「坏树不会被换上去」这个可观察的承诺；阶段 1 拆成每对一条断言，失败能看见是哪一对；阶段 10 不再比日志整句，改比树、pid、journal 三个可观察量；阶段 8、9 的 journal 里的 `1` 改成有名字的 `dead_pid`。两个版本各 72 条全绿。
 - **GitHub CI**（`93b8cf9`、`f59a372`、`626d976`）：`build` 在 ubuntu 上每次 push 跑，`drill` 在 `macos-15` 上 PR 和手动跑。钉版本靠 `rust-toolchain.toml`，工作流里不装任何东西。顺带把 clippy 的 16 条清掉、`cargo fmt` 过了一遍，本地 drill 仍 62 条。CI 上的 drill 第一次排不上队被取消，换 `macos-15` 后 62 条全绿（run 48105517109）。
 
 ## 2026-12-08

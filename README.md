@@ -108,7 +108,11 @@ log          /Users/you/.dsh/logs/update.log
 
 ## 验证
 
-`./drill.sh` 在临时目录里装真实的 dsh 版本、起一个真实的 `dsh web`（`DSH_HOME` 隔离，端口 34567），跑 12 个阶段。`QUICK=1 ./drill.sh` 只跑不需要额外安装的阶段，约 2 分钟。`UPDATER=<path>` 指定要测的可执行文件，默认是 `dsh-update.sh`；测二进制用 `UPDATER=$PWD/dsh-update-rs/target/release/dsh-update ./drill.sh`。两个版本跑的是同一套断言。
+`./drill.sh` 在临时目录里装真实的 dsh 版本、起一个真实的 `dsh web`（`DSH_HOME` 隔离，端口 34567），跑 12 个阶段。`QUICK=1 ./drill.sh` 只跑不需要额外安装的阶段，约 2 分钟。`UPDATER=<path>` 指定要测的可执行文件，默认是 `dsh-update.sh`；测二进制用 `UPDATER=$PWD/dsh-update-rs/target/release/dsh-update ./drill.sh`。两个版本跑的是同一套 72 条断言。
+
+一次只能跑一个 drill：它们共用端口 34567 和同一个 launchd label。上一次 drill 被杀（`Ctrl-C`、`job kill`）时 launchd 里的服务可能还活着，下一次会在启动时因为端口被占而拒绝；按它打印的 pid 清掉再跑。不要并行跑两个版本来省时间。
+
+断言的都是用户能看见的东西：磁盘上的树是哪个版本、launchd 里的 pid 变没变、`status` 打印什么、退出码、`journal` 和 `pinned` 文件的内容。不直接调内部函数，不比日志整句（只比关键词），期望值从需求手写，不用被测代码算出来。
 
 | 阶段 | 断言 |
 | --- | --- |
