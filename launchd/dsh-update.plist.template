@@ -3,18 +3,14 @@
 <!--
   Hourly check: is npm `latest` newer than the installed @deepseek-ai/dsh, and is nothing in flight?
   Then install, restart dsh web, probe it, and put the previous version back if it does not answer.
-  The logic is dsh-update.sh; this file only says when to run it.
-
-  To install: copy to ~/Library/LaunchAgents/<label>.plist, replace every @@NAME@@ placeholder (the sed
-  one-liner is in README.md), then run
-      launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<label>.plist
+  The logic is the dsh-update binary; this file only says when to run it. install.sh renders it.
 
   - RunAtLoad + StartInterval 3600: one check at load, then hourly. No KeepAlive: a failed run is retried
     by the next interval, never by a restart loop.
   - The job is its own LaunchAgent because it has to outlive the restart it performs.
-  - launchd does not inherit the shell PATH. dsh-update.sh calls node and npm by absolute path (derived
+  - launchd does not inherit the shell PATH. The binary calls node and npm by absolute path (derived
     from DSH_UPDATE_PREFIX); PATH is set here because npm's own shebang is "#!/usr/bin/env node".
-  - Which dsh web service to restart is not set here: dsh-update.sh reads it from ~/.dsh/update/env, so a
+  - Which dsh web service to restart is not set here: the binary reads it from ~/.dsh/update/env, so a
     run started by hand from a shell behaves exactly like this job.
 -->
 <plist version="1.0">
@@ -24,8 +20,7 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/sh</string>
-        <string>@@SCRIPT@@</string>
+        <string>@@BIN@@</string>
         <string>run</string>
     </array>
 

@@ -191,8 +191,9 @@ fail() { # bad previous reason: pin $1, put $2 back, report
   say "$1: $3; putting $2 back and pinning $1"
   put "$STATE/pinned" "$1 $2 $3 ($(date '+%Y-%m-%d %H:%M'))"
   apply "$2"
+  rolled_back=$? # read it now: the next command would overwrite $?
   rm -f "$STATE/journal"
-  if [ $? = 0 ]; then
+  if [ "$rolled_back" = 0 ]; then
     say "rolled back to $2"
     notify "dsh $1 did not start; rolled back to $2"
   else

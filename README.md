@@ -1,8 +1,8 @@
 # dsh-auto-update
 
-让 macOS 上的 DeepSeek Harness（`@deepseek-ai/dsh`）自己跟住 npm 的 `latest`。launchd 每小时跑一个 sh 脚本：有更新就装，装完重启 `dsh web`；只在没有会话在跑时动手，新版起不来就装回上一版并告诉你。
+让 macOS 上的 DeepSeek Harness（`@deepseek-ai/dsh`）自己跟住 npm 的 `latest`。launchd 每小时跑一个小二进制：有更新就装，装完重启 `dsh web`；只在没有会话在跑时动手，新版起不来就装回上一版并告诉你。
 
-不用 sudo，不往 dsh 里装插件。依赖只有系统自带的 sh、launchctl、curl、lsof，和 dsh 本身要的 node、npm。
+不用 sudo，不往 dsh 里装插件。一个 Rust 二进制（约 450 KB），依赖只有系统自带的 launchctl、lsof，和 dsh 本身要的 node、npm。
 
 ## 一次运行做什么
 
@@ -38,9 +38,9 @@ cd dsh-auto-update
 ./install.sh
 ```
 
-`install.sh` 只需要知道一件事：dsh web 是以哪个 launchd label 在跑。它会自己在 `~/Library/LaunchAgents` 里找运行 dsh 的那个，找到就打印 `using <label>`；找不到或有多个，会让你用 `DSH_UPDATE_LABEL=<label> ./install.sh` 指定。然后它找 node、npm 和 npm 前缀，渲染 plist，加载 job，当场跑一次检查，最后打印 `status`。再跑一次就是重装：用当前的脚本和 plist 重载 job。
+`install.sh` 只需要知道一件事：dsh web 是以哪个 launchd label 在跑。它会自己在 `~/Library/LaunchAgents` 里找运行 dsh 的那个，找到就打印 `using <label>`；找不到或有多个，会让你用 `DSH_UPDATE_LABEL=<label> ./install.sh` 指定。然后它用 cargo 编译二进制，找 node、npm 和 npm 前缀，渲染 plist，加载 job，当场跑一次检查，最后打印 `status`。再跑一次就是重装：用当前的二进制和 plist 重载 job。
 
-它做了什么假设：dsh web 已经作为 LaunchAgent 在跑（没有的话 job 每次都会跳过，`install.sh` 也会警告）；node 在 PATH 上且和 npm 的前缀一致。
+它做了什么假设：dsh web 已经作为 LaunchAgent 在跑（没有的话 job 每次都会跳过，`install.sh` 也会警告）；机器上有 cargo（没有的话 `rustup.rs`）；node 在 PATH 上且和 npm 的前缀一致。
 
 卸载：
 
@@ -54,9 +54,9 @@ rm ~/Library/LaunchAgents/com.example.dsh-update.plist
 ## 日常
 
 ```sh
-~/.dsh/bin/dsh-update.sh status          # 一眼看出状态
-~/.dsh/bin/dsh-update.sh run             # 立刻跑一次
-~/.dsh/bin/dsh-update.sh run --force     # 忽略空闲检查
+~/.dsh/bin/dsh-update status          # 一眼看出状态
+~/.dsh/bin/dsh-update run             # 立刻跑一次
+~/.dsh/bin/dsh-update run --force     # 忽略空闲检查
 ```
 
 `status` 的输出：
@@ -64,8 +64,8 @@ rm ~/Library/LaunchAgents/com.example.dsh-update.plist
 ```
 installed    0.2.2-rc.5
 latest       0.2.2-rc.6
-state        update pending: 0.2.2-rc.5 -> 0.2.2-rc.6, waiting for 120 quiet minutes
-previous     0.2.2-rc.4
+state        update pending: 0.2.2-rc.5 -> 0.2.2-rc.6, waiting for 120 quiet minutes (or: dsh-update run --force)
+previous     0.2.2-rc.4 (1.3G, removed on the next run)
 pinned       0.2.2-rc.6 the service did not answer after restart (2026-12-08 03:12)
 last change  2026-12-08 03:12 OK: 0.2.2-rc.6 is live on :3080
 service      com.example.dsh-web: running
@@ -75,6 +75,12 @@ log          /Users/you/.dsh/logs/update.log
 `state` 一行是结论，后面跟着能做的事：pinned 时告诉你删哪个文件可以重试；等空闲时告诉你 `--force` 可以不等；registry 读不到时告诉你下一次会重试。`previous` 是换下来的那棵树，带体积，新版确认能应答之后的下一轮运行会把它删掉。`last change` 是日志里最后一条不是例行「up to date」的行。
 
 回滚和「服务没起来」会发一条 macOS 通知；成功和推迟不发。
+
+## 为什么是 Rust，不是 shell
+
+第一版是 300 行 POSIX sh，能用，但每一种「脆弱」都踩到了：退出码是隐式全局，一个 `rm` 覆盖了前一行 `apply` 的 `$?`，让 CRITICAL 分支永远走不到；macOS 的 `ps` 没有 `etimes`，改用 `lstart` 再用 `date -j` 换算；返回码 0/1/2 编码三种结果，三处调用方各自解码；sh 没有局部变量，读者要扫全部函数才知道什么能改一个变量。Rust 里这些分别是 `Result`、一个 crate、一个 enum、真正的 `let`。
+
+代价：sh 版任何人 `cat` 一遍就能审计；二进制要信任构建产物。`install.sh` 从源码编译，所以你信任的是自己机器上的 cargo 和 `dsh-update-rs/src/main.rs`，不是一个下载来的文件。
 
 ## 现有方案
 
@@ -91,18 +97,18 @@ log          /Users/you/.dsh/logs/update.log
 | [dsh-update-status](https://github.com/idoall/dsh-update-status) | 只显示 | 不装 | launchd 受监督重启 | 只能补重启 |
 | [dsh-daemon](https://github.com/chenkai2/dsh-daemon) | 自更新 | 不更新本体 | launchd 看门狗 | 同上 |
 
-已经做进去的三点：装完校验整棵树（`tree_complete`）、暂存后换目录（照 @henlii/dsh-update 的 `stagedNpmInstall` 和 `swapStagedTree`）、不碰运行中的树。没抄的和原因在 [TODO.md](TODO.md)。
+已经做进去的三点：装完校验整棵树、暂存后换目录（照 @henlii/dsh-update 的 `stagedNpmInstall` 和 `swapStagedTree`）、不碰运行中的树。没抄的和原因在 [TODO.md](TODO.md)。
 
 ## 已知边界
 
 - 健康检查只到「端口由新进程应答 401 或 200」。新版能启动但插件坏掉，不会回滚。
 - 暂存和旧树要占双份磁盘：dsh 解包后约 1.3 GB，换目录之后旧树留到新版被确认，也是 1.3 GB。
 - 成功和推迟没有通知，状态看 `status`。
-- 只管 `dsh web`。
+- 只管 `dsh web`，只管 macOS。
 
 ## 验证
 
-`./drill.sh` 在临时目录里装真实的 dsh 版本、起一个真实的 `dsh web`（`DSH_HOME` 隔离，端口 34567），跑 12 个阶段。`QUICK=1 ./drill.sh` 只跑不需要额外安装的阶段，约 2 分钟，用来改的时候快速反馈。
+`./drill.sh` 在临时目录里装真实的 dsh 版本、起一个真实的 `dsh web`（`DSH_HOME` 隔离，端口 34567），跑 12 个阶段。`QUICK=1 ./drill.sh` 只跑不需要额外安装的阶段，约 2 分钟。`UPDATER=<path>` 指定要测的可执行文件，默认是 `dsh-update.sh`；测二进制用 `UPDATER=$PWD/dsh-update-rs/target/release/dsh-update ./drill.sh`。两个版本跑的是同一套断言。
 
 | 阶段 | 断言 |
 | --- | --- |
@@ -119,16 +125,17 @@ log          /Users/you/.dsh/logs/update.log
 | 陈旧锁；跑两遍 | 陈旧锁被清掉；第二遍什么都不做 |
 | 手动运行 | 不带环境变量也能从配置文件找到服务 |
 
-已跑通的环境：macOS 26.5.1（arm64）、node v26.7.0、npm 11.19.0、dsh 0.2.2-rc.4 升 0.2.2-rc.5。全量 drill 约 7 分钟；临时目录最多两份 dsh 解包，约 3 GB，结束后删除（`KEEP=1` 保留）。
+已跑通的环境：macOS 26.5.1（arm64）、rustc 1.100.1、node v26.7.0、npm 11.19.0、dsh 0.2.2-rc.4 升 0.2.2-rc.5。全量 drill 约 10 分钟；临时目录最多两份 dsh 解包，约 3 GB，结束后删除（`KEEP=1` 保留）。
 
 ## 目录
 
 ```
 install.sh                         一条命令装好，只需要 dsh web 的 launchd label
-dsh-update.sh                      更新器（run / status）
+dsh-update-rs/src/main.rs          更新器（run / status，另有两个只读探针供 drill 用）
 launchd/dsh-update.plist.template  job 的 plist 模板
-drill.sh                           端到端验证
+drill.sh                           端到端验证，同一套断言测 sh 和二进制
 drill/service.sh                   drill 用：drill 服务的 wrapper，能拒绝启动指定版本来模拟起不来
+dsh-update.sh                      第一版（POSIX sh），已停用，保留一个版本周期供对照
 ```
 
 ## 许可证

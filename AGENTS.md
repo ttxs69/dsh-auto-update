@@ -9,17 +9,20 @@
 
 ## 红线
 
-- 不写个人路径和 label：脚本默认 `com.example.*`，机器相关的值只出现在渲染后的 plist 和 `~/.dsh/update/env` 里。
+- 不写个人路径和 label：代码默认 `com.example.*`，机器相关的值只出现在渲染后的 plist 和 `~/.dsh/update/env` 里。
 - `drill.sh` 只在 `/tmp/dsh-update-drill.*` 里装东西，用 `DSH_HOME` 隔离，不碰 `~/.dsh`；改它时保持这两点。
 - 不把真实 token、启动 URL 写进仓库。
 - 每个改状态的操作都要能从磁盘上现在的状态收敛：被杀在任何一点，下一次运行要么补完要么撤销。改了 `apply`、`install_staged`、`reconcile`、`fail` 中的任何一个，都要在 `drill.sh` 里有对应的「上一次停在这里」阶段。
+- 磁盘上的约定（`journal`、`pinned`、`.dsh-update-*` 目录、`update/env`）是和 sh 版共用的；改它们要同时改 `dsh-update.sh` 或者先把它删掉。
 
 ## 质量门（唯一入口）
 
 ```sh
-sh -n dsh-update.sh drill.sh drill/service.sh
-QUICK=1 ./drill.sh   # 约 2 分钟：改的时候快速反馈，不算全绿
-./drill.sh           # 约 7 分钟，临时占约 3 GB；改了 dsh-update.sh 必须全绿
+(cd dsh-update-rs && cargo build --release)   # 零警告才算过
+sh -n dsh-update.sh drill.sh drill/service.sh install.sh
+QUICK=1 ./drill.sh                             # 约 2 分钟：改的时候快速反馈，不算全绿
+./drill.sh                                     # 约 10 分钟，临时占约 3 GB；测 sh 版
+UPDATER=$PWD/dsh-update-rs/target/release/dsh-update ./drill.sh   # 测二进制；改了 main.rs 必须全绿
 ```
 
 ## 跟踪文档

@@ -1,11 +1,12 @@
 #!/bin/sh
-# install.sh: put dsh-update.sh and its launchd job on this Mac, then run it once.
+# install.sh: put the dsh-update binary and its launchd job on this Mac, then run it once.
 #
 #   ./install.sh                     the only thing it needs to know: the launchd label of dsh web
 #   DSH_UPDATE_LABEL=<label> ./install.sh
 #
-# It finds node, npm and the npm prefix by itself, renders the plist, loads the job, runs one check and
-# prints the status. Run it again any time: it reloads the job with the current script and plist.
+# It builds the binary from dsh-update-rs/ (needs cargo), finds node, npm and the npm prefix by itself,
+# renders the plist, loads the job, runs one check and prints the status. Run it again any time: it
+# reloads the job with the current binary and plist.
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -14,15 +15,14 @@ die() { echo "error: $*" >&2; exit 1; }
 
 [ -n "${HOME:-}" ] || die "HOME is not set"
 [ -f "$TEMPLATE" ] || die "missing $TEMPLATE"
-[ -f "$HERE/dsh-update.sh" ] || die "missing $HERE/dsh-update.sh"
+[ -d "$HERE/dsh-update-rs" ] || die "missing $HERE/dsh-update-rs"
 LABEL="${DSH_UPDATE_LABEL:-}"
 if [ -z "$LABEL" ]; then
   # The label is the one thing that cannot be guessed: it is whatever the user named the dsh web agent.
-  # Candidates: a loaded agent whose name mentions dsh and whose plist runs the dsh binary.
   running=""
   for job in $(launchctl list 2>/dev/null | awk 'NR > 1 && $3 ~ /dsh/ { print $3 }'); do
     plist="$HOME/Library/LaunchAgents/$job.plist"
-    if [ -f "$plist" ] && grep -q '@deepseek-ai/dsh/lib/bin.js' "$plist" && ! grep -q 'dsh-update.sh' "$plist"; then
+    if [ -f "$plist" ] && grep -q '@deepseek-ai/dsh/lib/bin.js' "$plist" && ! grep -q 'dsh-update' "$plist"; then
       running="$running $job"
     fi
   done
@@ -34,6 +34,9 @@ if [ -z "$LABEL" ]; then
   echo "using $LABEL"
 fi
 
+CARGO=$(command -v cargo 2>/dev/null || true)
+[ -n "$CARGO" ] || CARGO="$HOME/.cargo/bin/cargo"
+[ -x "$CARGO" ] || die "cargo not found; install it from https://rustup.rs (or put it on PATH)"
 NODE=$(command -v node 2>/dev/null || true)
 NPM=$(command -v npm 2>/dev/null || true)
 [ -n "$NODE" ] && [ -n "$NPM" ] || die "node and npm must be on PATH"
@@ -49,21 +52,28 @@ esac
 # that would race the first), else the default.
 JOB=com.example.dsh-update
 for job in $(launchctl list 2>/dev/null | awk 'NR > 1 && $3 ~ /dsh-update/ { print $3 }'); do
-  if [ -f "$HOME/Library/LaunchAgents/$job.plist" ] && grep -q 'dsh-update.sh' "$HOME/Library/LaunchAgents/$job.plist"; then
+  if [ -f "$HOME/Library/LaunchAgents/$job.plist" ] && grep -q 'dsh-update' "$HOME/Library/LaunchAgents/$job.plist"; then
     JOB="$job"
   fi
 done
 [ "$LABEL" = "$JOB" ] && die "the dsh web label cannot be the updater's own label ($JOB)"
 DOMAIN="gui/$(id -u)"
-SCRIPT_DST="$HOME/.dsh/bin/dsh-update.sh"
+BIN_DST="$HOME/.dsh/bin/dsh-update"
+
+echo "building dsh-update"
+(cd "$HERE/dsh-update-rs" && "$CARGO" build --release --quiet) || die "cargo build failed"
+BIN="$HERE/dsh-update-rs/target/release/dsh-update"
+[ -x "$BIN" ] || die "cargo produced no binary at $BIN"
 
 mkdir -p "$HOME/.dsh/bin" "$HOME/.dsh/update" "$HOME/.dsh/logs" "$HOME/Library/LaunchAgents"
-cp "$HERE/dsh-update.sh" "$SCRIPT_DST" && chmod 700 "$SCRIPT_DST" || die "cannot write $SCRIPT_DST"
+cp "$BIN" "$BIN_DST" && chmod 700 "$BIN_DST" || die "cannot write $BIN_DST"
+# The sh version ran under the same name with a suffix; a job still pointing at it would keep the old code.
+[ -f "$HOME/.dsh/bin/dsh-update.sh" ] && rm -f "$HOME/.dsh/bin/dsh-update.sh"
 printf 'DSH_UPDATE_LABEL=%s\n' "$LABEL" >"$HOME/.dsh/update/env" && chmod 600 "$HOME/.dsh/update/env" ||
   die "cannot write ~/.dsh/update/env"
 
 sed -e "s|@@HOME@@|$HOME|g" \
-    -e "s|@@SCRIPT@@|$SCRIPT_DST|g" \
+    -e "s|@@BIN@@|$BIN_DST|g" \
     -e "s|@@JOB_LABEL@@|$JOB|g" \
     -e "s|@@NODE_DIR@@|$(dirname "$NODE")|g" \
     "$TEMPLATE" >"$HOME/Library/LaunchAgents/$JOB.plist" || die "cannot render the plist"
@@ -86,5 +96,5 @@ if ! launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
 fi
 
 echo "installed. one check now:"
-"$SCRIPT_DST" run
-"$SCRIPT_DST" status
+"$BIN_DST" run
+"$BIN_DST" status

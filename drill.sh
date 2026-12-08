@@ -4,6 +4,7 @@
 #   ./drill.sh          run every phase, print PASS or FAIL, then remove the sandbox
 #   QUICK=1 ./drill.sh  only the phases that need no further install (about 90 seconds); for iterating
 #   KEEP=1 ./drill.sh   keep the sandbox and the drill service for inspection
+#   UPDATER=<path>    the updater under test: dsh-update.sh (default) or the Rust binary from dsh-update-rs
 #
 # Nothing under ~/.dsh is touched: DSH_HOME and the npm prefix point into a temp dir, and the updater is
 # only ever called as "dsh-update.sh run" with those two variables set.
@@ -13,7 +14,10 @@
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-UPDATER="$HERE/dsh-update.sh"
+UPDATER="${UPDATER:-$HERE/dsh-update.sh}"
+# Is the updater the sh script (its functions can be sourced for the unit phases) or a binary (ask it)?
+IS_SH=0
+head -c 2 "$UPDATER" 2>/dev/null | grep -q '#!' && grep -q '^newer()' "$UPDATER" 2>/dev/null && IS_SH=1
 PKG=@deepseek-ai/dsh
 PORT=34567
 LABEL=com.example.dsh-update-drill
@@ -73,11 +77,18 @@ export DSH_UPDATE_PREFIX="$PREFIX"
 export DSH_UPDATE_LABEL="$LABEL"
 export DSH_UPDATE_PORT="$PORT"
 
-# The functions under test come out of the script itself, so there is no second copy to drift.
-for fn in version_at tree_complete tree_ok newer; do
-  awk -v fn="$fn" '$0 ~ "^" fn "\\(\\)" {f=1} f{print} f&&/^}/{exit}' "$UPDATER"
-done >"$SANDBOX/fns.sh"
-. "$SANDBOX/fns.sh"
+# The comparison and the tree check under test are the updater's own: sourced from the sh script, or asked
+# of the binary through its read-only probes. No second copy to drift.
+if [ "$IS_SH" = 1 ]; then
+  for fn in version_at tree_complete tree_ok newer; do
+    awk -v fn="$fn" '$0 ~ "^" fn "\\(\\)" {f=1} f{print} f&&/^}/{exit}' "$UPDATER"
+  done >"$SANDBOX/fns.sh"
+  . "$SANDBOX/fns.sh"
+else
+  version_at() { "$NODE" -p "require('$1/package.json').version" 2>/dev/null; } # a read, not logic under test
+  tree_ok() { "$UPDATER" tree-ok "${2:-$TREE}" "$1"; }
+  newer() { "$UPDATER" newer "$1" "$2"; }
+fi
 
 wait_healthy() {
   i=0
@@ -200,7 +211,7 @@ gate
 check "exit status 0" 0 "$(updater)"
 logged "log says deferring" "deferring"
 check "tree is still $BASE" "$BASE" "$(version_at "$TREE")"
-check "status says the update is waiting and how to skip the wait" "update pending: $BASE -> $TARGET_VERSION, waiting for 120 quiet minutes (or: dsh-update.sh run --force)" "$("$UPDATER" status | sed -n 's/^state  *//p')"
+check "status says the update is waiting and how to skip the wait" "update pending: $BASE -> $TARGET_VERSION, waiting for 120 quiet minutes (or: $(basename "$UPDATER") run --force)" "$("$UPDATER" status | sed -n 's/^state  *//p')"
 rm -f "$HOME_DIR/sessions/session.fake"
 if [ "${QUICK:-0}" = 1 ]; then
   echo
