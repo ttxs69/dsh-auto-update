@@ -1,13 +1,16 @@
 name: Release
 
-# On a tag v*: build the updater on macOS and Linux, attach both binaries with one SHA256SUMS, and let
-# install.sh prefer them over building from source. A downloaded binary runs npm and the service manager
-# as the user, so the checksum is the gate; install.sh refuses a mismatched download and falls back to
-# cargo. The Linux artifact carries its OS in its name (dsh-update-linux-<arch>) so that a macOS runner
-# which happens to be Intel cannot overwrite it with dsh-update-x86_64.
+# On a tag v*: build the updater for every OS and arch this repo has verified, attach the binaries with one
+# SHA256SUMS, and let install.sh prefer them over building from source. A downloaded binary runs npm and the
+# service manager as the user, so the checksum is the gate; install.sh refuses a mismatched download and
+# falls back to cargo.
 #
-# Every binary links glibc (Linux) dynamically, so one built on a newer image may not run on an older
-# distro. Both Linux builds therefore use the oldest image GitHub still offers, Ubuntu 22.04 (glibc 2.35).
+# Artifact names: dsh-update-<uname -m of the macOS runner> for macOS, dsh-update-linux-<arch> for Linux.
+# The OS in the Linux name keeps an Intel macOS runner from ever colliding with the Linux x86_64 file.
+# install.sh derives the same name on the target.
+#
+# Every Linux binary links glibc dynamically, so one built on a newer image may not run on an older distro.
+# Both Linux builds therefore use the oldest image GitHub still offers, Ubuntu 22.04 (glibc 2.35).
 
 on:
   push:
@@ -17,7 +20,22 @@ permissions:
   contents: write
 
 jobs:
+  # The release object first, from a runner that does not queue: every build below only uploads to it, so
+  # none waits for another one's runner. The first attempt at v0.2.0 was lost the other way round: the macOS
+  # job sat fifteen minutes in the arm64 queue, was cancelled for it, and the Linux builds, which waited on
+  # it, were skipped.
+  create:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the release
+        run: |
+          gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" \
+            --notes "Built by release.yml from ${GITHUB_REF_NAME}. install.sh downloads the file for your OS and arch and checks it against SHA256SUMS." || true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   macos:
+    needs: create
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,20 +45,17 @@ jobs:
         run: cargo build --release --locked
         working-directory: dsh-update-rs
 
-      - name: Create the release and attach the binary
+      - name: Attach the binary
         run: |
-          tag=${GITHUB_REF_NAME}
           cp dsh-update-rs/target/release/dsh-update "dsh-update-$(uname -m)"
-          gh release create "$tag" --title "$tag" --notes "Built by release.yml from $tag. install.sh downloads the file for your OS and arch and checks it against SHA256SUMS." || true
-          gh release upload "$tag" "dsh-update-$(uname -m)" --clobber
+          gh release upload "${GITHUB_REF_NAME}" "dsh-update-$(uname -m)" --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # One build per Linux architecture, named dsh-update-linux-<uname -m of the runner>; install.sh derives
-  # the same name on the target (x86_64, or aarch64 on Arm servers and on the Linux that Docker
-  # desktops provide on Apple-silicon Macs).
+  # One build per Linux architecture: x86_64, and aarch64 (Arm servers, and the Linux that Docker desktops
+  # provide on Apple-silicon Macs).
   linux:
-    needs: macos
+    needs: create
     strategy:
       fail-fast: false
       matrix:
@@ -60,9 +75,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # One checksum file for every binary, written once all of them are on the release.
+  # One checksum file for whatever binaries made it onto the release. It runs even when a build was
+  # cancelled for queueing, so the binaries that did upload are usable; re-running the failed jobs later
+  # brings the missing one and rewrites this file with --clobber. With no binary at all the download step
+  # fails, which is the right outcome.
   sums:
     needs: [macos, linux]
+    if: always() && needs.create.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Write SHA256SUMS from the release assets and attach it
