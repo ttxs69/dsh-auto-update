@@ -16,8 +16,8 @@
 | 陈旧锁：pid 不在或比锁还老就清掉 | 可用 | `lock`、`process_started` | `drill.sh` 阶段 10 |
 | `status` 一行给结论和下一步，previous 带体积 | 可用 | `status`、`state_line` | `drill.sh` 阶段 2、4、6b |
 | 手动运行从 `~/.dsh/update/env` 读机器设置 | 可用 | `Settings::load` | `drill.sh` 阶段 11 |
-| 一条命令安装：自己找 label（macOS）或 user 单元（Linux），下载 Release 二进制并校验 SHA256SUMS（不过就退回 cargo），渲染 plist 或 systemd 单元，加载 job，当场跑一次 | 可用 | `install.sh`、`systemd/dsh-update.service`、`systemd/dsh-update.timer`、`.github/workflows/release.yml` | 干净 clone、PATH 里没有 cargo：下载、校验、装上，哈希和 Release 一致；篡改过的 SHA256SUMS：拒绝、退回源码。Linux：在虚拟机上实跑，自己找到 `dsh-web.service`，没有 Release 二进制时退回源码编译，首装那一屏是 `up to date` |
-| 发版：打 `v*` tag，CI 编 macOS arm64 和 Linux x86_64、aarch64 三个二进制，附一份 `SHA256SUMS` | 可用 | `release.yml` | v0.1.0，run 48213488183（只有 macOS arm64）；v0.2.0 见 PROGRESS |
+| 一条命令安装：自己找 label（macOS）或 user 单元（Linux），下载 Release 二进制并校验 SHA256SUMS（不过就退回 cargo），渲染 plist 或 systemd 单元，加载 job，当场跑一次 | 可用 | `install.sh`、`systemd/dsh-update.service`、`systemd/dsh-update.timer`、`.github/workflows/release.yml` | v0.2.0：下载函数对着本地服务验过 macOS arm64、Linux x86_64、Linux aarch64 三种目标名，篡改校验和被拒绝；两个 Linux 二进制在目标环境上跑过只读探针。 干净 clone、PATH 里没有 cargo：下载、校验、装上，哈希和 Release 一致；篡改过的 SHA256SUMS：拒绝、退回源码。Linux：在虚拟机上实跑，自己找到 `dsh-web.service`，没有 Release 二进制时退回源码编译，首装那一屏是 `up to date` |
+| 发版：打 `v*` tag，CI 编 macOS arm64 和 Linux x86_64、aarch64 三个二进制，附一份 `SHA256SUMS` | 可用 | `release.yml` | v0.1.0，run 48213488183（只有 macOS arm64）；v0.2.0，run 48361958074（三个二进制） |
 | 端到端验证：真 npm 安装、真 launchd 或真 systemd --user、真 dsh web；同一套断言测 sh 和二进制；全部通过 `run` / `status` 驱动，不碰内部函数 | 可用 | `drill.sh`、`drill/service.sh` | 2026-12-09 二进制在 macOS 和 Linux（arm64 虚拟机）各 82 条全绿；sh 版 72 条是 2026-12-08，macOS |
 | CI：每次 push 做 build / clippy / fmt / test / sh -n / 探针，PR 和手动跑 drill | 可用 | `.github/workflows/ci.yml`、`dsh-update-rs/rust-toolchain.toml` | run 48105517109：build 和 drill 都 success |
 | 与现有方案的差异 | 可用 | `README.md`「现有方案」 | 2026-12-08 调研，见 EVENTS |

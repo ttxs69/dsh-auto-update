@@ -154,6 +154,12 @@ log          /Users/you/.dsh/logs/update.log
 - 不要在工作流里 `curl … | sh` 装 rustup。安装脚本会 `exec` 掉那一步的 shell，后面的 `GITHUB_PATH` 那行根本没跑，job 却显示 success，因为它用的是镜像里本来就有的 cargo。runner 自带 rustup，`rust-toolchain.toml` 让 `cargo` 第一次跑时装精确的那一版，本地和 CI 不可能漂。
 - `macos-latest` 在托管 runner 上排不上队：第一次 dispatch 十五分钟后被取消，注解是「The job was not acquired by Runner of type hosted even after multiple attempts」，GitHub 自己说是 arm64 容量问题。`macos-15` 第一次就排上了。
 
+## 发版
+
+打 `v*` tag 触发 `.github/workflows/release.yml`：ubuntu 上先建 Release 对象，然后 macOS arm64 和 Linux 的 x86_64、aarch64 三个构建各自上传，最后写一份 `SHA256SUMS`。Linux 的两个都在 Ubuntu 22.04 上构建（二进制依赖到 glibc 2.34，22.04 及以后的发行版都能跑）。
+
+macOS 的 runner 有时排很久，GitHub 会在十五分钟后取消还在排队的 job。三个构建互相独立，Linux 的产物不受它影响；缺的那个用 `gh run rerun --failed` 补。如果 tag 自己那次运行已经救不回来（比如工作流本身有错），修好 `main` 之后用 `gh workflow run release.yml --ref main -f tag=vX.Y.Z` 重建那个 tag，tag 本身不动。
+
 ## 目录
 
 ```

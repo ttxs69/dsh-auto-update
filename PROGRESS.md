@@ -2,6 +2,11 @@
 
 已完成的工作，按时间倒序。每条带 commit，细节看 commit 本身；待办看 [TODO.md](TODO.md)，功能清单看 [FEATURES.md](FEATURES.md)，带日期的事件看 [EVENTS.md](EVENTS.md)。
 
+## 2026-12-10
+
+- **v0.2.0：Linux 的 Release 二进制**（`bce11c9`、`6e1997c`、`5cafc68`、`17f5b7b`）：`release.yml` 的 Linux job 改成矩阵 `ubuntu-22.04` 和 `ubuntu-22.04-arm`，产物 `dsh-update-linux-x86_64`、`dsh-update-linux-aarch64`，都在 22.04 上构建。Release 对象改由 ubuntu 上的 `create` job 先建，三个构建互相独立；新增手动入口，可以从 `main` 重建一个已有的 tag。v0.2.0 最终由手动触发的 run 48361958074 发布，四个产物齐全；tag 自己的两次运行都被 macOS arm64 队列取消（见 EVENTS）。两个 Linux 二进制在目标环境上跑过只读探针，`install.sh` 的下载函数对着本地服务验过三种目标名和「校验和不符必须拒绝」。版本号升到 0.2.0。
+- **删掉容器调研笔记**：它回答的是「打包成镜像」，不是要解决的问题；对应的提交在推送前改写掉，只留下内存数字的更正。
+
 ## 2026-12-09
 
 - **Linux 支持**（`d399a85`）：五个函数按 `cfg(target_os)` 分支（`systemctl --user restart` 和 `is-active`、没有 lsof 时用 `ss`、`ps -o etimes`、`notify-send`），新增 `DSH_UPDATE_NODE_DIR`，`systemd/dsh-update.service` 和 `.timer`，`install.sh`、`drill.sh`、`release.yml` 的 Linux 分支。npm 被信号杀死时日志点名信号，drill 加阶段 2b。二进制在 macOS 和 Linux（Ubuntu 24.04 arm64，OrbStack 虚拟机）各 82 条全绿；Linux 上 `install.sh` 实跑一遍，并由 timer 的单元触发一次 rc.4 升 rc.5。x86_64 的 Linux 没跑过 drill，见 TODO 2。
