@@ -106,7 +106,7 @@ log          /Users/you/.dsh/logs/update.log
 - 成功和推迟没有通知，状态看 `status`。
 - 只管 `dsh web`；只管 macOS（launchd）和 Linux（systemd --user）。
 - Linux 上重启后新版要在 60 秒内应答。两台 2 核 Ubuntu 上实测冷启动 31 秒、热启动 12 到 19 秒，余量大约两倍；更慢的机器会被判成「没起来」而回滚并钉住，删掉 `~/.dsh/update/pinned` 重试即可。
-- 更新本身要内存：npm 装这棵树的峰值常驻内存实测 1.9 GB，dsh web 同时占 0.3 到 0.5 GB。可用内存不到 2 GB、swap 又小的机器（比如 1.7 GB 内存加 1 GB swap 的 VPS）不会走到「回滚」，而是被 npm 拖到整机卡死；更新器不碰正在运行的树，但挡不住 npm 把内存吃光。被 OOM killer 打断时日志会写「npm was killed by signal 9」；更新器目前不检查可用内存，见 [TODO.md](TODO.md)。
+- 更新本身要内存：npm 装这棵树要 1.2 到 1.9 GB 内存（冷缓存在 3 GB 上限的容器里能装完；按进程 RSS 采样峰值到过 1.9 GB，其中含可回收的文件页；被 OOM 杀时匿名页 1.5 到 1.7 GB），dsh web 同时占 0.3 到 0.5 GB。可用内存不到 2 GB、swap 又小的机器（比如 1.7 GB 内存加 1 GB swap 的 VPS）不会走到「回滚」，而是被 npm 拖到整机卡死；更新器不碰正在运行的树，但挡不住 npm 把内存吃光。被 OOM killer 打断时日志会写「npm was killed by signal 9」；更新器目前不检查可用内存，见 [TODO.md](TODO.md)。
 
 ## 验证
 

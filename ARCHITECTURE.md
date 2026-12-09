@@ -139,7 +139,7 @@ HTTP 探测是自己写的：`TcpStream` 发一个 `GET / HTTP/1.0`，读状态�
 - **有没有 turn 在跑。** 用会话目录的 mtime 近似，120 分钟没写入算空闲。进程内拿 `agent.status` 也不可靠：实测 turn 结束后它仍停在 `running`。见 TODO。
 - **插件有没有坏。** 只看端口应不应答。启动摘要只在浏览器页面的 `window.__DSH_BOOT__` 里，读它要 launch token，更新器不持有 dsh 的凭据。
 - **下次定时任务几点跑。** `schedule.json` 里只有过期的一次性任务，没有周期任务。
-- **内存够不够 npm 装。** 更新器不看可用内存就发起暂存安装；npm 的峰值常驻内存约 1.9 GB，内存不够的机器会被 OOM killer 打断（日志点名信号），或者在没有 OOM killer 介入的边缘上整机卡死。见 TODO 4。
+- **内存够不够 npm 装。** 更新器不看可用内存就发起暂存安装；npm 要 1.2 到 1.9 GB，内存不够的机器会被 OOM killer 打断（日志点名信号），或者在没有 OOM killer 介入的边缘上整机卡死。见 TODO 4。
 
 前三条都是「不做」而不是「没做」，理由在 [TODO.md](TODO.md)；第四条是待办。
 
