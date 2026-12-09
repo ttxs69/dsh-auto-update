@@ -13,6 +13,9 @@
 ## 不做（决定日期和理由保留）
 
 - **精确判断有没有 turn 在跑，替代 mtime 空闲检查**（2026-12-08 关闭）。`/api/` 未鉴权返回 401，token 每次重启轮换；会话目录里只有 `session.v4.jsonl.zstd` 和 `session.lock`，没有状态字段。进程内也拿不到更可靠的信号：dsh-autoupdater 能拿到 `agent/status`，但它的注释写明实测「turn 结束后 status 仍停留 running」，最后也退回了 mtime。重开条件：dsh 暴露一个不随重启轮换的只读接口。
+- **用 `schedule.json` 算空闲窗口**（2026-12-09 关闭）。`~/.dsh/storages/schedule.json` 里 7 条任务全是 `kind: after` 的一次性延时任务，`scheduledAt` 全在十月底，早触发过了；没有一条 `rrule`。周期任务才有「下次几点」，而这台机器上一条都没有。重开条件：真的有一条 `kind: rrule` 的任务，且它的间隔短于 120 分钟。
+- **读启动日志补插件检查**（2026-12-09 证伪）。`dsh web` 启动只打印一行 URL；`SKIPPED` / `DEGRADED` 是 dsh-upgrade-guard 从浏览器页面的 `window.__DSH_BOOT__` 算出来的，那个对象是服务端注入的，`GET /` 先过 401。要读它更新器就得拿 launch token 换 cookie，也就是持有一个能登录 dsh 的凭据。已知边界「新版能启动但插件坏掉不回滚」的真解法只有起第二个实例，拒了。
+- **留 tarball 当回滚来源**（2026-12-09 证伪）。`@deepseek-ai/dsh` 的 tarball 只有 2.2 MB、536 个文件、不含 `node_modules/`；1.3 GB 的安装树是 339 个 `@deepseek-ai/*` 依赖包，npm 安装时各自拉。留 tarball 留不下能回滚的东西；能重放的是 npm cache，`--prefer-offline` 已经在用。
 - **Linux 版**（2026-12-08 降为不做）。launchd 相关的有 `launchctl`、`lsof`、`osascript` 三处外部命令，加上 `Tm` 结构体按 macOS 的 `libc` 布局写的；没有 Linux 机器可验证。重开条件：真的有一台 Linux 机器要装。
 - 做成 dsh 插件（2026-12-08 决定）。插件住在要被重启的进程里，重启这一环做不干净；而且会丢掉「不往宿主装代码」和「不吃插件契约」两条。重开条件：dsh 提供由宿主协调 supervisor 的正式重启接口。
 - 连续失败熔断。registry 坏掉时每小时重试一次，代价可接受。
