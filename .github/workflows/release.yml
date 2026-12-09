@@ -15,9 +15,21 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Rebuild an existing tag with the workflow as it is on main: for when a tag's own run was lost to a
+  # runner queue (gh workflow run release.yml --ref main -f tag=v0.2.0). The tag itself is not touched.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing v* tag to rebuild and upload to. Leave empty only when started from a tag.
+        required: false
+        type: string
 
 permissions:
   contents: write
+
+# The tag being released: the one pushed, or the one named by a manual run.
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   # The release object first, from a runner that does not queue: every build below only uploads to it, so
@@ -27,10 +39,12 @@ jobs:
   create:
     runs-on: ubuntu-latest
     steps:
+      - name: The tag must exist
+        run: git ls-remote --exit-code --tags "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${TAG}" > /dev/null
       - name: Create the release
         run: |
-          gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" \
-            --notes "Built by release.yml from ${GITHUB_REF_NAME}. install.sh downloads the file for your OS and arch and checks it against SHA256SUMS." || true
+          gh release create "${TAG}" --title "${TAG}" \
+            --notes "Built by release.yml from ${TAG}. install.sh downloads the file for your OS and arch and checks it against SHA256SUMS." || true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -39,6 +53,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       # No install step: the runner ships rustup, and rust-toolchain.toml pins the channel.
       - name: Build
@@ -48,7 +64,7 @@ jobs:
       - name: Attach the binary
         run: |
           cp dsh-update-rs/target/release/dsh-update "dsh-update-$(uname -m)"
-          gh release upload "${GITHUB_REF_NAME}" "dsh-update-$(uname -m)" --clobber
+          gh release upload "${TAG}" "dsh-update-$(uname -m)" --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -63,6 +79,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Build
         run: cargo build --release --locked
@@ -71,7 +89,7 @@ jobs:
       - name: Attach the binary
         run: |
           cp dsh-update-rs/target/release/dsh-update "dsh-update-linux-$(uname -m)"
-          gh release upload "${GITHUB_REF_NAME}" "dsh-update-linux-$(uname -m)" --clobber
+          gh release upload "${TAG}" "dsh-update-linux-$(uname -m)" --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -86,9 +104,9 @@ jobs:
     steps:
       - name: Write SHA256SUMS from the release assets and attach it
         run: |
-          gh release download "${GITHUB_REF_NAME}" -p 'dsh-update-*'
+          gh release download "${TAG}" -p 'dsh-update-*'
           sha256sum dsh-update-* > SHA256SUMS
           cat SHA256SUMS
-          gh release upload "${GITHUB_REF_NAME}" SHA256SUMS --clobber
+          gh release upload "${TAG}" SHA256SUMS --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
