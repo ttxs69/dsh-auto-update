@@ -1,6 +1,6 @@
-//! dsh-update: keep dsh web on npm `latest` on this Mac.
+//! dsh-update: keep dsh web on npm `latest` on this machine (macOS with launchd, Linux with systemd --user).
 //!
-//!   dsh-update run [--force]   one check; launchd runs this hourly
+//!   dsh-update run [--force]   one check; the supervisor's timer runs this hourly
 //!   dsh-update status          what is installed, what is pending, what to do about it
 //!
 //! Every step converges from whatever the last run left behind, so a run killed at any point is finished or
@@ -13,10 +13,12 @@
 //!   - journal and pinned are written to a temporary name and renamed into place.
 //!   - the previous tree is kept until its update is confirmed (the journal is gone), then removed.
 
+use std::ffi::OsString;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -24,6 +26,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use semver::Version;
 
 const PKG: &str = "@deepseek-ai/dsh";
+// Where a global npm install lands when nothing says otherwise; install.sh writes the real one into
+// ~/.dsh/update/env.
+#[cfg(target_os = "macos")]
+const DEFAULT_PREFIX: &str = "/opt/homebrew";
+#[cfg(not(target_os = "macos"))]
+const DEFAULT_PREFIX: &str = "/usr/local";
 const IDLE_MINUTES: u64 = 120;
 const PROBE_TRIES: u32 = 60;
 const LOCK_STALE_AFTER: Duration = Duration::from_secs(5);
@@ -31,9 +39,10 @@ const LOCK_STALE_AFTER: Duration = Duration::from_secs(5);
 // ---------- settings: everything that differs per machine comes from one file ----------
 
 struct Settings {
-    home: PathBuf,   // $DSH_HOME, default ~/.dsh
-    prefix: PathBuf, // npm global prefix that holds @deepseek-ai/dsh
-    label: String,   // launchd label of the dsh web service
+    home: PathBuf,             // $DSH_HOME, default ~/.dsh
+    prefix: PathBuf,           // npm global prefix that holds @deepseek-ai/dsh
+    node_dir: Option<PathBuf>, // where node and npm live, when that is not the prefix's bin
+    label: String,             // launchd label, or systemd --user unit, of the dsh web service
     port: u16,
 }
 
@@ -63,7 +72,10 @@ impl Settings {
         }
         Settings {
             home,
-            prefix: env_path("DSH_UPDATE_PREFIX", "/opt/homebrew"),
+            prefix: env_path("DSH_UPDATE_PREFIX", DEFAULT_PREFIX),
+            node_dir: std::env::var_os("DSH_UPDATE_NODE_DIR")
+                .map(PathBuf::from)
+                .filter(|p| !p.as_os_str().is_empty()),
             label: std::env::var("DSH_UPDATE_LABEL")
                 .unwrap_or_else(|_| "com.example.dsh-web".into()),
             port: std::env::var("DSH_UPDATE_PORT")
@@ -79,8 +91,25 @@ impl Settings {
     fn log(&self) -> PathBuf {
         self.home.join("logs/update.log")
     }
+    /// npm's shebang is "#!/usr/bin/env node", so where npm lives also decides which node runs it: the
+    /// prefix's bin on macOS, or DSH_UPDATE_NODE_DIR (where install.sh found node) on Linux.
     fn npm(&self) -> PathBuf {
-        self.prefix.join("bin/npm")
+        match &self.node_dir {
+            Some(dir) => dir.join("npm"),
+            None => self.prefix.join("bin/npm"),
+        }
+    }
+
+    fn npm_command(&self) -> Command {
+        let mut cmd = Command::new(self.npm());
+        if let Some(dir) = &self.node_dir {
+            // A run started by hand must use the node npm was installed with, not the one a shell put first.
+            let mut path = OsString::from(dir);
+            path.push(":");
+            path.push(std::env::var_os("PATH").unwrap_or_default());
+            cmd.env("PATH", path);
+        }
+        cmd
     }
     fn scope(&self) -> PathBuf {
         self.prefix.join("lib/node_modules/@deepseek-ai")
@@ -106,8 +135,14 @@ impl Settings {
     fn lock(&self) -> PathBuf {
         self.state().join("lock")
     }
+    /// How the supervisor names the dsh web service: a launchd domain and label, or a systemd --user unit.
+    #[cfg(target_os = "macos")]
     fn service(&self) -> String {
         format!("gui/{}/{}", uid(), self.label)
+    }
+    #[cfg(not(target_os = "macos"))]
+    fn service(&self) -> String {
+        self.label.clone()
     }
 }
 
@@ -127,12 +162,15 @@ fn uid() -> u32 {
 
 // ---------- the log and the notification: the two outputs ----------
 
-fn say(settings: &Settings, line: &str) {
-    let now = SystemTime::now()
+fn now_epoch() -> u64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs();
-    let stamp = chrono_like(now);
+        .as_secs()
+}
+
+fn say(settings: &Settings, line: &str) {
+    let stamp = chrono_like(now_epoch());
     let _ = fs::create_dir_all(settings.log().parent().unwrap());
     if let Ok(mut f) = fs::OpenOptions::new()
         .create(true)
@@ -191,6 +229,7 @@ fn chrono_like(epoch: u64) -> String {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn notify(message: &str) {
     // best effort; never changes the outcome
     let _ = Command::new("osascript")
@@ -203,6 +242,17 @@ fn notify(message: &str) {
             "end run",
             message,
         ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// A server has no desktop to notify; this reaches someone only where a session bus and notify-send exist.
+/// Either way the same sentence is in the log.
+#[cfg(not(target_os = "macos"))]
+fn notify(message: &str) {
+    let _ = Command::new("notify-send")
+        .args(["dsh update", message])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
@@ -288,7 +338,19 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
 
 // ---------- the service: who owns the port, and does it answer ----------
 
+#[cfg(target_os = "macos")]
 fn port_owner(port: u16) -> Option<u32> {
+    lsof_owner(port)
+}
+
+/// Linux: lsof when it is installed (it is not part of a base system), else iproute2's ss, whose -p names
+/// the owning process for this user's sockets.
+#[cfg(not(target_os = "macos"))]
+fn port_owner(port: u16) -> Option<u32> {
+    lsof_owner(port).or_else(|| ss_owner(port))
+}
+
+fn lsof_owner(port: u16) -> Option<u32> {
     let out = Command::new("lsof")
         .args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"])
         .output()
@@ -300,6 +362,28 @@ fn port_owner(port: u16) -> Option<u32> {
         .lines()
         .next()
         .and_then(|l| l.trim().parse().ok())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn ss_owner(port: u16) -> Option<u32> {
+    let out = Command::new("ss")
+        .args(["-ltnpH", &format!("sport = :{port}")])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    // LISTEN 0 511 127.0.0.1:3080 0.0.0.0:* users:(("MainThread",pid=2165244,fd=21))
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.split("pid=")
+        .skip(1)
+        .filter_map(|rest| {
+            rest.split(|c: char| !c.is_ascii_digit())
+                .next()?
+                .parse()
+                .ok()
+        })
+        .next()
 }
 
 fn answering(port: u16) -> bool {
@@ -332,12 +416,19 @@ fn probe(port: u16, not_pid: Option<u32>) -> bool {
     false
 }
 
+#[cfg(target_os = "macos")]
 fn restart(service: &str) {
     let _ = Command::new("launchctl")
         .args(["kickstart", "-k", service])
         .output();
 }
 
+#[cfg(not(target_os = "macos"))]
+fn restart(service: &str) {
+    let _ = systemctl(["restart", service]).output();
+}
+
+#[cfg(target_os = "macos")]
 fn service_state(service: &str) -> Option<String> {
     let out = Command::new("launchctl")
         .args(["print", service])
@@ -346,6 +437,30 @@ fn service_state(service: &str) -> Option<String> {
     let text = String::from_utf8_lossy(&out.stdout);
     text.lines()
         .find_map(|l| l.trim_start().strip_prefix("state = ").map(str::to_string))
+}
+
+/// `is-active` prints the state and exits non-zero when the unit is not active. "active" is what launchd
+/// calls "running", so everything above this reads one vocabulary.
+#[cfg(not(target_os = "macos"))]
+fn service_state(service: &str) -> Option<String> {
+    let out = systemctl(["is-active", service]).output().ok()?;
+    let state = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    match state.as_str() {
+        "" => None,
+        "active" => Some("running".into()),
+        other => Some(other.to_string()),
+    }
+}
+
+/// systemctl --user as this user, also from a shell or cron that has no session bus in its environment.
+#[cfg(not(target_os = "macos"))]
+fn systemctl(args: [&str; 2]) -> Command {
+    let mut cmd = Command::new("systemctl");
+    cmd.arg("--user").args(args);
+    if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+        cmd.env("XDG_RUNTIME_DIR", format!("/run/user/{}", uid()));
+    }
+    cmd
 }
 
 // ---------- the lock: a directory whose pid must be alive ----------
@@ -393,8 +508,11 @@ fn process_alive(pid: u32) -> bool {
 }
 
 /// Process start time as an epoch, from the same source launchd uses. None if the pid is gone.
+#[cfg(target_os = "macos")]
 fn process_started(pid: u32) -> u64 {
+    // LC_ALL=C: ps localises lstart (zh_CN prints "三 12月  9 ...") and the parser reads English months.
     let out = Command::new("ps")
+        .env("LC_ALL", "C")
         .args(["-o", "lstart=", "-p", &pid.to_string()])
         .output();
     let Ok(out) = out else { return 0 };
@@ -411,7 +529,23 @@ fn file_mtime(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// "Tue Dec  8 13:22:20 2026" -> epoch, via the C library so the timezone is right.
+/// Process start time as an epoch, from the elapsed seconds procps prints. None if the pid is gone.
+#[cfg(not(target_os = "macos"))]
+fn process_started(pid: u32) -> u64 {
+    let out = Command::new("ps")
+        .args(["-o", "etimes=", "-p", &pid.to_string()])
+        .output();
+    let Ok(out) = out else { return 0 };
+    let Ok(elapsed) = String::from_utf8_lossy(&out.stdout).trim().parse::<u64>() else {
+        return 0;
+    };
+    now_epoch().saturating_sub(elapsed)
+}
+
+/// "Tue Dec  8 13:22:20 2026" -> epoch, via the C library so the timezone is right. Built on every
+/// platform, though only macOS calls it, so the test below checks its `struct tm` against the C library
+/// in CI's ubuntu job as well.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn parse_lstart(text: &str) -> Option<u64> {
     let parts: Vec<&str> = text.split_whitespace().collect();
     if parts.len() != 5 {
@@ -472,16 +606,16 @@ fn parse_lstart(text: &str) -> Option<u64> {
 
 // ---------- install: stage, verify, swap ----------
 
-fn npm_install(npm: &Path, prefix: &Path, version: &Version, log: &Path) -> bool {
+fn npm_install(s: &Settings, target: &Version) -> bool {
     let log_file = fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(log)
+        .open(s.log())
         .ok();
-    let mut cmd = Command::new(npm);
+    let mut cmd = s.npm_command();
     cmd.args(["i", "-g", "--prefix"])
-        .arg(prefix)
-        .arg(format!("{PKG}@{version}"))
+        .arg(s.stage())
+        .arg(format!("{PKG}@{target}"))
         .args(["--no-audit", "--no-fund", "--loglevel=error"]);
     match log_file {
         Some(f) => {
@@ -492,14 +626,32 @@ fn npm_install(npm: &Path, prefix: &Path, version: &Version, log: &Path) -> bool
             cmd.stdout(Stdio::null()).stderr(Stdio::null());
         }
     }
-    cmd.status().map(|s| s.success()).unwrap_or(false)
+    match cmd.status() {
+        Ok(status) if status.success() => true,
+        Ok(status) => {
+            // npm prints nothing when it is killed, and on a small machine the killer is the memory
+            // controller. Without this line the log would only ever say the install did not complete.
+            let how = match status.signal() {
+                Some(signal) => {
+                    format!("was killed by signal {signal}: most often the machine ran out of memory during the install")
+                }
+                None => format!("exited with status {}", status.code().unwrap_or(-1)),
+            };
+            say(s, &format!("npm {how}"));
+            false
+        }
+        Err(e) => {
+            say(s, &format!("npm could not be started: {e}"));
+            false
+        }
+    }
 }
 
 /// Build the version beside the live tree, verify it, swap it in. The live tree becomes prev.
 fn install_staged(s: &Settings, target: &Version) -> bool {
     let _ = fs::remove_dir_all(s.stage());
     let _ = fs::remove_dir_all(s.failed());
-    if !npm_install(&s.npm(), &s.stage(), target, &s.log()) {
+    if !npm_install(s, target) {
         let _ = fs::remove_dir_all(s.stage());
         return false;
     }
@@ -605,12 +757,7 @@ fn fail(s: &Settings, bad: &Version, previous: &Version, reason: &str) -> ! {
         s,
         &format!("{bad}: {reason}; putting {previous} back and pinning {bad}"),
     );
-    let now = chrono_like(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs(),
-    );
+    let now = chrono_like(now_epoch());
     let _ = write_atomic(&s.pinned(), &format!("{bad} {previous} {reason} ({now})"));
     let rolled_back = apply(s, previous);
     let _ = fs::remove_file(s.journal());
@@ -804,7 +951,8 @@ fn run_locked(s: &Settings, force: bool) -> i32 {
 }
 
 fn latest_from_registry(s: &Settings) -> Option<Version> {
-    let out = Command::new(s.npm())
+    let out = s
+        .npm_command()
         .args(["view", &format!("{PKG}@latest"), "version"])
         .stderr(Stdio::null())
         .output()
@@ -819,11 +967,7 @@ fn pinned_version(text: &str) -> Option<Version> {
 }
 
 fn sessions_busy(home: &Path) -> bool {
-    let cutoff = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        - IDLE_MINUTES * 60;
+    let cutoff = now_epoch() - IDLE_MINUTES * 60;
     walk_recent(&home.join("sessions"), cutoff, Instant::now())
 }
 
@@ -1010,4 +1154,17 @@ fn main() {
         }
     };
     std::process::exit(code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The two hand-written `struct tm` layouts are only right if they match the C library's. A round trip
+    /// through mktime and localtime_r says so on whichever libc this was built for, in any timezone.
+    #[test]
+    fn local_time_round_trips() {
+        let epoch = parse_lstart("Tue Dec  8 13:22:20 2026").expect("mktime");
+        assert_eq!(chrono_like(epoch), "2026-12-08 13:22:20");
+    }
 }

@@ -1,0 +1,24 @@
+# One check: is npm `latest` newer than the installed @deepseek-ai/dsh, and is nothing in flight?
+# Then install, restart dsh web, probe it, and put the previous version back if it does not answer.
+# The logic is the dsh-update binary; this file and dsh-update.timer only say when to run it. install.sh
+# renders both.
+#
+# - Type=oneshot: a run is a check, not a daemon. The timer starts it; a failed run is retried by the next
+#   tick, never by a restart loop.
+# - The job is its own unit because it has to outlive the restart it performs.
+# - systemd does not inherit the shell PATH. The binary calls npm by absolute path (DSH_UPDATE_NODE_DIR or
+#   DSH_UPDATE_PREFIX, both from ~/.dsh/update/env); PATH is set here because npm's own shebang is
+#   "#!/usr/bin/env node".
+# - Which dsh web unit to restart is not set here: the binary reads it from ~/.dsh/update/env, so a run
+#   started by hand from a shell behaves exactly like this unit.
+[Unit]
+Description=dsh-update: one check for a newer dsh
+
+[Service]
+Type=oneshot
+ExecStart=@@BIN@@ run
+WorkingDirectory=@@HOME@@
+Environment=HOME=@@HOME@@
+Environment=PATH=@@NODE_DIR@@:/usr/local/bin:/usr/bin:/bin
+Environment=LANG=en_US.UTF-8
+UMask=0077

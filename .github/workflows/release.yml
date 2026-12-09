@@ -1,9 +1,10 @@
 name: Release
 
-# On a tag v*: build the updater for the arch this repo has verified (arm64), attach it with a checksum,
-# and let install.sh prefer it over building from source. A downloaded binary runs npm and launchctl as
-# the user, so the checksum is the gate; install.sh refuses an unsigned or mismatched download and falls
-# back to cargo.
+# On a tag v*: build the updater on macOS and Linux, attach both binaries with one SHA256SUMS, and let
+# install.sh prefer them over building from source. A downloaded binary runs npm and the service manager
+# as the user, so the checksum is the gate; install.sh refuses a mismatched download and falls back to
+# cargo. The Linux artifact carries its OS in its name (dsh-update-linux-<arch>) so that a macOS runner
+# which happens to be Intel cannot overwrite it with dsh-update-x86_64.
 
 on:
   push:
@@ -13,7 +14,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  macos:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,17 +24,42 @@ jobs:
         run: cargo build --release --locked
         working-directory: dsh-update-rs
 
-      - name: Name the artifact by arch
-        run: |
-          arch=$(uname -m)
-          cp dsh-update-rs/target/release/dsh-update "dsh-update-$arch"
-          shasum -a 256 "dsh-update-$arch" > SHA256SUMS
-          cat SHA256SUMS
-
-      - name: Attach to the release
+      - name: Create the release and attach the binary
         run: |
           tag=${GITHUB_REF_NAME}
-          gh release create "$tag" --title "$tag" --notes "Built by release.yml from $tag. install.sh downloads the file for your arch and checks it against SHA256SUMS." || true
-          gh release upload "$tag" "dsh-update-$(uname -m)" SHA256SUMS --clobber
+          cp dsh-update-rs/target/release/dsh-update "dsh-update-$(uname -m)"
+          gh release create "$tag" --title "$tag" --notes "Built by release.yml from $tag. install.sh downloads the file for your OS and arch and checks it against SHA256SUMS." || true
+          gh release upload "$tag" "dsh-update-$(uname -m)" --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  linux:
+    needs: macos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        run: cargo build --release --locked
+        working-directory: dsh-update-rs
+
+      - name: Attach the binary
+        run: |
+          cp dsh-update-rs/target/release/dsh-update "dsh-update-linux-$(uname -m)"
+          gh release upload "${GITHUB_REF_NAME}" "dsh-update-linux-$(uname -m)" --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # One checksum file for both binaries, written once both are on the release.
+  sums:
+    needs: [macos, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write SHA256SUMS from the release assets and attach it
+        run: |
+          gh release download "${GITHUB_REF_NAME}" -p 'dsh-update-*'
+          sha256sum dsh-update-* > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "${GITHUB_REF_NAME}" SHA256SUMS --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

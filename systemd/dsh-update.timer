@@ -1,0 +1,16 @@
+# Hourly check: dsh-update.service does the work, this file says when. install.sh renders and enables it.
+#
+# - OnBootSec=1min + OnUnitActiveSec=1h: one check a minute after the user manager starts, then an hour
+#   after each run. No Persistent=: an hour missed while the machine was off is not worth a catch-up run.
+# - The timer only ticks without a login session when linger is on (loginctl enable-linger); install.sh
+#   turns it on and says so when it cannot.
+[Unit]
+Description=dsh-update: hourly check for a newer dsh
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1h
+Unit=dsh-update.service
+
+[Install]
+WantedBy=timers.target

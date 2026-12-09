@@ -37,6 +37,12 @@ jobs:
         run: cargo fmt --check
         working-directory: dsh-update-rs
 
+      # The one unit test: `struct tm` as this code declares it against the C library's. That is what the
+      # Linux build has to get right (glibc) and macOS already does.
+      - name: Tests
+        run: cargo test --release --locked
+        working-directory: dsh-update-rs
+
       - name: Shell syntax
         run: for f in dsh-update.sh drill.sh drill/service.sh install.sh; do sh -n "$f"; done
 

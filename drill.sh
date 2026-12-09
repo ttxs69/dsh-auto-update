@@ -1,5 +1,5 @@
 #!/bin/sh
-# drill.sh: check dsh-update.sh against a throwaway dsh install and a throwaway launchd service.
+# drill.sh: check the updater against a throwaway dsh install and a throwaway service.
 #
 #   ./drill.sh          run every phase, print PASS or FAIL, then remove the sandbox
 #   QUICK=1 ./drill.sh  only the phases that need no further install (about 90 seconds); for iterating
@@ -9,8 +9,8 @@
 # Nothing under ~/.dsh is touched: DSH_HOME and the npm prefix point into a temp dir, and the updater is
 # only ever called as "dsh-update.sh run" with those two variables set.
 #
-# Needs macOS with launchd, node, npm, curl, lsof and the npm registry. Four real dsh installs (1.4 GB
-# unpacked each) and about five minutes.
+# Needs macOS with launchd, or Linux with a systemd user manager; node, npm, curl, lsof (or iproute2's ss)
+# and the npm registry. Four real dsh installs (1.4 GB unpacked each) and about five minutes.
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -19,10 +19,12 @@ UPDATER="${UPDATER:-$HERE/dsh-update.sh}"
 IS_SH=0
 head -c 2 "$UPDATER" 2>/dev/null | grep -q '#!' && grep -q '^newer()' "$UPDATER" 2>/dev/null && IS_SH=1
 PKG=@deepseek-ai/dsh
+OS=$(uname -s)
 PORT=34567
 LABEL=com.example.dsh-update-drill
 DOMAIN="gui/$(id -u)"
 TARGET="$DOMAIN/$LABEL"
+UNIT="$LABEL.service" # the name systemd knows it by; the updater appends .service itself
 pass=0
 fail=0
 
@@ -34,21 +36,48 @@ logged() { if grep -qF -- "$2" "$LOG" 2>/dev/null; then ok "$1"; else bad "$1: l
 gone() { if [ -e "$1" ]; then bad "$2: $1 still exists"; else ok "$2"; fi; }
 gate() { [ "$fail" = 0 ] || { echo "stopping: an earlier phase failed"; exit 1; }; }
 
-[ "$(uname -s)" = Darwin ] || die "macOS only: the drill drives launchd"
+svc_stop() { # unload the drill service, if it is loaded at all
+  if [ "$OS" = Darwin ]; then
+    launchctl bootout "$TARGET" >/dev/null 2>&1 || true
+  else
+    systemctl --user stop "$UNIT" >/dev/null 2>&1 || true
+  fi
+}
+svc_pid() { # the pid the supervisor has for the drill service
+  if [ "$OS" = Darwin ]; then
+    launchctl print "$TARGET" 2>/dev/null | sed -n 's/^[[:space:]]*pid = //p' | head -1
+  else
+    systemctl --user show "$UNIT" -p MainPID --value 2>/dev/null
+  fi
+}
+port_pid() { # the pid listening on $PORT, if any
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null | head -1
+  else
+    ss -ltnpH "sport = :$PORT" 2>/dev/null | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1
+  fi
+}
+
+case "$OS" in Darwin | Linux) ;; *) die "macOS (launchd) or Linux (systemd --user) only: the drill drives one of the two" ;; esac
 [ -f "$UPDATER" ] || die "missing $UPDATER"
+[ "$OS" = Darwin ] || [ "$IS_SH" = 0 ] || die "the sh updater is macOS-only; pass UPDATER=<the binary>"
 NODE=$(command -v node 2>/dev/null || true)
 NPM=$(command -v npm 2>/dev/null || true)
 [ -n "$NODE" ] && [ -n "$NPM" ] || die "node and npm must be on PATH"
-launchctl bootout "$TARGET" >/dev/null 2>&1 || true # a drill that was killed earlier may have left it loaded
-if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
-  owner=$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t | head -1)
+svc_stop # a drill that was killed earlier may have left the service loaded
+owner=$(port_pid)
+if [ -n "$owner" ]; then
   die "port $PORT is in use by pid $owner ($(ps -o command= -p "$owner" | cut -c1-80)); another drill, or a drill that was killed, is still running"
 fi
 
 SANDBOX=$(mktemp -d /tmp/dsh-update-drill.XXXXXX) || die "cannot create the sandbox"
 find /tmp/ -maxdepth 1 -name 'dsh-update-drill.*' -mmin +180 -exec rm -rf {} + 2>/dev/null || true # killed drills
 cleanup() {
-  launchctl bootout "$TARGET" >/dev/null 2>&1 || true
+  svc_stop
+  if [ "$OS" = Linux ]; then
+    rm -f "$HOME/.config/systemd/user/$UNIT"
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+  fi
   if [ "${KEEP:-0}" = 1 ]; then
     echo "kept: $SANDBOX"
     return 0
@@ -72,9 +101,12 @@ LOG="$HOME_DIR/logs/update.log"
 mkdir -p "$PREFIX/bin" "$HOME_DIR/sessions" "$HOME_DIR/logs"
 ln -s "$NODE" "$PREFIX/bin/node"
 ln -s "$NPM" "$PREFIX/bin/npm"
-printf '#!/bin/sh\nexit 0\n' >"$PREFIX/bin/osascript" # the rollback phases must not notify the real desktop
-chmod 700 "$PREFIX/bin/osascript"
-export PATH="$(dirname "$NODE"):$PATH"
+# The rollback phases must not notify a real desktop: a no-op where the updater looks for the notifier.
+STUB=osascript
+[ "$OS" = Linux ] && STUB=notify-send
+printf '#!/bin/sh\nexit 0\n' >"$PREFIX/bin/$STUB"
+chmod 700 "$PREFIX/bin/$STUB"
+export PATH="$PREFIX/bin:$(dirname "$NODE"):$PATH"
 export DSH_HOME="$HOME_DIR"
 export DSH_UPDATE_PREFIX="$PREFIX"
 export DSH_UPDATE_LABEL="$LABEL"
@@ -111,9 +143,35 @@ updater() { # [args]: prints the exit status; the log is truncated first
   echo "$rc"
 }
 
-svc_pid() { launchctl print "$TARGET" 2>/dev/null | sed -n 's/^[[:space:]]*pid = //p' | head -1; }
-
 service() { # bin [fail_on]: load the drill service on that tree; it refuses to boot the version fail_on
+  if [ "$OS" = Linux ]; then
+    # Restart=on-failure is KeepAlive { SuccessfulExit: false }: a crash is relaunched, a clean exit stays down.
+    mkdir -p "$HOME/.config/systemd/user"
+    cat >"$HOME/.config/systemd/user/$UNIT" <<EOF
+[Unit]
+Description=dsh-update drill
+
+[Service]
+Type=simple
+ExecStart=/bin/sh $HERE/drill/service.sh
+WorkingDirectory=$SANDBOX
+Environment=HOME=$HOME
+Environment=DSH_HOME=$HOME_DIR
+Environment=PATH=$(dirname "$NODE"):/usr/bin:/bin:/usr/sbin:/sbin
+Environment=LANG=en_US.UTF-8
+Environment=DRILL_NODE=$NODE
+Environment=DRILL_BIN=$1
+Environment=DRILL_FAIL_ON=${2:-}
+Environment=DRILL_PORT=$PORT
+Restart=on-failure
+RestartSec=10
+StandardOutput=append:$SANDBOX/web.log
+StandardError=append:$SANDBOX/web.log
+EOF
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    systemctl --user restart "$UNIT" >/dev/null 2>&1 || die "cannot start the drill service (see systemctl --user status $UNIT)"
+    return 0
+  fi
   cat >"$SANDBOX/service.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -216,6 +274,32 @@ logged "log says deferring" "deferring"
 check "tree is still $BASE" "$BASE" "$(version_at "$TREE")"
 check "status says the update is waiting and how to skip the wait" "update pending: $BASE -> $TARGET_VERSION, waiting for 120 quiet minutes (or: $(basename "$UPDATER") run --force)" "$("$UPDATER" status | sed -n 's/^state  *//p')"
 rm -f "$HOME_DIR/sessions/session.fake"
+
+echo "== 2b. npm killed mid-install changes nothing =="
+gate
+# npm prints nothing when it is killed (on a small machine the killer is the memory controller), so the
+# run has to name the signal itself, and leave the tree, the service and every record as they were.
+# The stub answers "view" (to read latest) and kills itself on the install.
+pid_before=$(svc_pid)
+# $PREFIX/bin/npm is a symlink to the real npm: remove it first. A redirect through the link would overwrite
+# the real one (it happened once, on the machine running the drill).
+rm -f "$PREFIX/bin/npm"
+printf '#!/bin/sh\n[ "$1" = view ] && exec "%s" "$@"\nkill -9 $$\n' "$NPM" >"$PREFIX/bin/npm"
+chmod 700 "$PREFIX/bin/npm"
+check "exit status 1" 1 "$(updater --force)"
+logged "log names the signal that killed npm" "npm was killed by signal 9"
+logged "log says the service is untouched" "the install did not complete; the service is untouched"
+check "tree is still $BASE" "$BASE" "$(version_at "$TREE")"
+check "service pid unchanged" "$pid_before" "$(svc_pid)"
+gone "$HOME_DIR/update/pinned" "nothing pinned"
+gone "$HOME_DIR/update/journal" "no journal left"
+gone "$PREV" "no previous tree"
+gone "$STAGE" "no staging tree"
+rm -f "$PREFIX/bin/npm"
+ln -s "$NPM" "$PREFIX/bin/npm"
+[ "$(readlink "$PREFIX/bin/npm" 2>/dev/null || true)" = "$NPM" ] &&
+  ok "the real npm is back in place" || bad "the real npm is not back in place: $(ls -l "$PREFIX/bin/npm" 2>&1)"
+
 if [ "${QUICK:-0}" = 1 ]; then
   echo
   echo "QUICK: phases 3 to 11 skipped; run without QUICK before shipping"
@@ -370,7 +454,7 @@ check "journal unchanged" "$journal_before" "$(cat "$HOME_DIR/update/journal" 2>
 
 echo "== 11. a run started by hand reads the machine settings from the config file =="
 gate
-printf 'DSH_UPDATE_LABEL=%s\nDSH_UPDATE_PREFIX=%s\nDSH_UPDATE_PORT=%s\n' "$LABEL" "$PREFIX" "$PORT" >"$HOME_DIR/update/env"
+printf 'DSH_UPDATE_LABEL=%s\nDSH_UPDATE_PREFIX=%s\nDSH_UPDATE_NODE_DIR=%s\nDSH_UPDATE_PORT=%s\n' "$LABEL" "$PREFIX" "$(dirname "$NODE")" "$PORT" >"$HOME_DIR/update/env"
 check "status finds the service without environment variables" "$LABEL: running" "$(env -u DSH_UPDATE_LABEL -u DSH_UPDATE_PREFIX -u DSH_UPDATE_PORT "$UPDATER" status | sed -n 's/^service  *//p')"
 rm -f "$HOME_DIR/update/env"
 

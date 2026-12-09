@@ -1,8 +1,8 @@
 # dsh-auto-update
 
-让 macOS 上的 DeepSeek Harness（`@deepseek-ai/dsh`）自己跟住 npm 的 `latest`。launchd 每小时跑一个小二进制：有更新就装，装完重启 `dsh web`；只在没有会话在跑时动手，新版起不来就装回上一版并告诉你。
+让 DeepSeek Harness（`@deepseek-ai/dsh`）自己跟住 npm 的 `latest`：macOS 上由 launchd、Linux 上由 systemd user timer 每小时跑一个小二进制，有更新就装，装完重启 `dsh web`；只在没有会话在跑时动手，新版起不来就装回上一版并告诉你。
 
-不用 sudo，不往 dsh 里装插件。一个 Rust 二进制（约 450 KB），依赖只有系统自带的 launchctl、lsof，和 dsh 本身要的 node、npm。
+不用 sudo，不往 dsh 里装插件。一个 Rust 二进制（约 450 KB），依赖只有系统自带的 launchctl、lsof（macOS）或 systemctl、lsof 或 ss（Linux），和 dsh 本身要的 node、npm。
 
 ## 一次运行做什么
 
@@ -11,7 +11,7 @@
 3. 这个版本上次没起来过（被钉住）就退出。
 4. `$DSH_HOME/sessions` 下任何文件 120 分钟内被写过就退出。`--force` 跳过这一条。
 5. 新版装到旁边的暂存目录，校验版本和 Web 前端（`index.html` 和它引用的本地资源），再用两次 rename 换进去。正在运行的树全程不被碰。
-6. `launchctl kickstart -k` 重启；端口要由一个不是重启前的进程应答 401 或 200。
+6. 重启服务（`launchctl kickstart -k`，Linux 上 `systemctl --user restart`）；端口要由一个不是重启前的进程应答 401 或 200。
 7. 不应答就把换下来的旧树换回去再重启，把坏版本连同原因钉住，并发一条通知。回滚不碰网络。
 
 ## 上一次没跑完怎么办
@@ -26,20 +26,30 @@ cd dsh-auto-update
 ./install.sh
 ```
 
-`install.sh` 只需要知道一件事：dsh web 是以哪个 launchd label 在跑。它会自己在 `~/Library/LaunchAgents` 里找运行 dsh 的那个，找到就打印 `using <label>`；找不到或有多个，会让你用 `DSH_UPDATE_LABEL=<label> ./install.sh` 指定。然后它从最新的 GitHub Release 下载本机架构的二进制（约 450 KB），对照 `SHA256SUMS` 校验，校验不过就改用 cargo 从源码编译；再找 node、npm 和 npm 前缀，渲染 plist，加载 job，当场跑一次检查，最后打印 `status`。再跑一次就是重装。
+`install.sh` 只需要知道一件事：dsh web 是以哪个 launchd label（macOS）或哪个 systemd --user 单元（Linux）在跑。它会自己找运行 dsh 的那个，找到就打印 `using <label>`；找不到或有多个，会让你用 `DSH_UPDATE_LABEL=<label> ./install.sh` 指定。然后它从最新的 GitHub Release 下载本机架构的二进制（约 450 KB），对照 `SHA256SUMS` 校验，校验不过就改用 cargo 从源码编译；再找 node、npm 和 npm 前缀，渲染 job（plist，或 `dsh-update.service` 加 `dsh-update.timer`），加载它，当场跑一次检查，最后打印 `status`。再跑一次就是重装。
 
-为什么要校验：这个二进制以你的身份跑 `npm i -g` 和 `launchctl`，所以下载来的文件必须和 Release 里附带的 `SHA256SUMS` 一致才会被执行；不一致就当没下载过，退回源码编译。想跳过下载只信自己的工具链，用 `DSH_UPDATE_FROM_SOURCE=1 ./install.sh`。
+为什么要校验：这个二进制以你的身份跑 `npm i -g` 和 `launchctl`（Linux 上是 `systemctl --user`），所以下载来的文件必须和 Release 里附带的 `SHA256SUMS` 一致才会被执行；不一致就当没下载过，退回源码编译。想跳过下载只信自己的工具链，用 `DSH_UPDATE_FROM_SOURCE=1 ./install.sh`。
 
-它做了什么假设：dsh web 已经作为 LaunchAgent 在跑（没有的话 job 每次都会跳过，`install.sh` 也会警告）；node 在 PATH 上且和 npm 的前缀一致；没有 cargo 时，Release 里有本机架构的二进制（现在只有 arm64，因为只有这台机器验证过；Intel 会自动退回源码编译）。
+它做了什么假设：dsh web 已经作为 LaunchAgent（macOS）或 systemd --user 单元（Linux）在跑，没有的话 job 每次都会跳过，`install.sh` 也会警告；node 在 PATH 上，macOS 上还要和 npm 的前缀一致；Linux 上 npm 全局前缀必须是你自己的（更新器以你的身份跑 `npm i -g`，不用 sudo，前缀归 root 就每次都失败，`install.sh` 会直接拒绝）；没有 cargo 时 Release 里要有本机架构的二进制，现在只有 v0.1.0 的 `dsh-update-arm64`，其余情况自动退回源码编译。
+
+Linux 上多两件事：`dsh-update.timer` 要在没有登录会话时也走，需要 linger（`loginctl enable-linger`），`install.sh` 会开，开不了会警告；通知走 `notify-send`，服务器上没有桌面，通常没人收到，回滚和失败只留在日志和 `status` 里。
+
+首装那一次检查在 Linux 上是通过单元跑的（`systemctl --user start dsh-update.service`）：timer 是 `OnBootSec=1min`，开机已久的机器上它一启用就触发，`install.sh` 若自己再调一次二进制，只会和它抢锁，第一屏就成了「another run is in progress」。
 
 卸载：
 
 ```sh
+# macOS
 launchctl bootout gui/$(id -u)/com.example.dsh-update
 rm ~/Library/LaunchAgents/com.example.dsh-update.plist
+
+# Linux
+systemctl --user disable --now dsh-update.timer
+rm ~/.config/systemd/user/dsh-update.service ~/.config/systemd/user/dsh-update.timer
+systemctl --user daemon-reload
 ```
 
-`~/.dsh/update/env` 是给手动运行用的：launchd 的 job 和你手敲的命令读同一份机器设置，所以 `status` 不用带环境变量。端口不是 3080、前缀不是 npm 默认的，在同一个文件里加 `DSH_UPDATE_PORT=` 或 `DSH_UPDATE_PREFIX=`。
+`~/.dsh/update/env` 是给手动运行用的：定时 job 和你手敲的命令读同一份机器设置，所以 `status` 不用带环境变量。端口不是 3080、前缀不是 npm 默认的，在同一个文件里加 `DSH_UPDATE_PORT=` 或 `DSH_UPDATE_PREFIX=`。Linux 上 `install.sh` 还会写 `DSH_UPDATE_NODE_DIR=`：node 和 npm 不在 npm 前缀的 `bin` 里，而 npm 的 shebang 是 `#!/usr/bin/env node`，手动运行时 PATH 里排第一的 node 未必是它。
 
 ## 日常
 
@@ -64,7 +74,7 @@ log          /Users/you/.dsh/logs/update.log
 
 `state` 一行是结论，后面跟着能做的事：pinned 时告诉你删哪个文件可以重试；等空闲时告诉你 `--force` 可以不等；registry 读不到时告诉你下一次会重试。`previous` 是换下来的那棵树，带体积，新版确认能应答之后的下一轮运行会把它删掉。`last change` 是日志里最后一条不是例行「up to date」的行。
 
-回滚和「服务没起来」会发一条 macOS 通知；成功和推迟不发。
+回滚和「服务没起来」会发一条通知（macOS 走通知中心，Linux 走 `notify-send`）；成功和推迟不发。
 
 ## 为什么是 Rust，不是 shell
 
@@ -94,20 +104,23 @@ log          /Users/you/.dsh/logs/update.log
 - 健康检查只到「端口由新进程应答 401 或 200」。新版能启动但插件坏掉，不会回滚。
 - 暂存和旧树要占双份磁盘：dsh 解包后约 1.3 GB，换目录之后旧树留到新版被确认，也是 1.3 GB。
 - 成功和推迟没有通知，状态看 `status`。
-- 只管 `dsh web`，只管 macOS。
+- 只管 `dsh web`；只管 macOS（launchd）和 Linux（systemd --user）。
+- Linux 上重启后新版要在 60 秒内应答。两台 2 核 Ubuntu 上实测冷启动 31 秒、热启动 12 到 19 秒，余量大约两倍；更慢的机器会被判成「没起来」而回滚并钉住，删掉 `~/.dsh/update/pinned` 重试即可。
+- 更新本身要内存：npm 装这棵树的峰值常驻内存实测 1.9 GB，dsh web 同时占 0.3 到 0.5 GB。可用内存不到 2 GB、swap 又小的机器（比如 1.7 GB 内存加 1 GB swap 的 VPS）不会走到「回滚」，而是被 npm 拖到整机卡死；更新器不碰正在运行的树，但挡不住 npm 把内存吃光。被 OOM killer 打断时日志会写「npm was killed by signal 9」；更新器目前不检查可用内存，见 [TODO.md](TODO.md)。
 
 ## 验证
 
-`./drill.sh` 在临时目录里装真实的 dsh 版本、起一个真实的 `dsh web`（`DSH_HOME` 隔离，端口 34567），跑 12 个阶段。`QUICK=1 ./drill.sh` 只跑不需要额外安装的阶段，约 2 分钟。`UPDATER=<path>` 指定要测的可执行文件，默认是 `dsh-update.sh`；测二进制用 `UPDATER=$PWD/dsh-update-rs/target/release/dsh-update ./drill.sh`。两个版本跑的是同一套 72 条断言。
+`./drill.sh` 在临时目录里装真实的 dsh 版本、起一个真实的 `dsh web`（`DSH_HOME` 隔离，端口 34567，launchd 或 systemd --user），跑 13 个阶段。`QUICK=1 ./drill.sh` 只跑不需要额外安装的阶段，约 2 分钟。`UPDATER=<path>` 指定要测的可执行文件，默认是 `dsh-update.sh`；测二进制用 `UPDATER=$PWD/dsh-update-rs/target/release/dsh-update ./drill.sh`。sh 版和二进制跑的是同一套断言，二进制现在 82 条。
 
-一次只能跑一个 drill：它们共用端口 34567 和同一个 launchd label。上一次 drill 被杀（`Ctrl-C`、`job kill`）时 launchd 里的服务可能还活着，下一次会在启动时因为端口被占而拒绝；按它打印的 pid 清掉再跑。不要并行跑两个版本来省时间。
+一次只能跑一个 drill：它们共用端口 34567 和同一个 launchd label（Linux 上是同一个 user 单元）。上一次 drill 被杀（`Ctrl-C`、`job kill`）时 launchd 里的服务可能还活着，下一次会在启动时因为端口被占而拒绝；按它打印的 pid 清掉再跑。不要并行跑两个版本来省时间。
 
-断言的都是用户能看见的东西：磁盘上的树是哪个版本、launchd 里的 pid 变没变、`status` 打印什么、退出码、`journal` 和 `pinned` 文件的内容。不直接调内部函数，不比日志整句（只比关键词），期望值从需求手写，不用被测代码算出来。
+断言的都是用户能看见的东西：磁盘上的树是哪个版本、launchd 或 systemd 里的 pid 变没变、`status` 打印什么、退出码、`journal` 和 `pinned` 文件的内容。不直接调内部函数，不比日志整句（只比关键词），期望值从需求手写，不用被测代码算出来。
 
 | 阶段 | 断言 |
 | --- | --- |
 | semver | 10 组用例，含 rc.10 高于 rc.9、alpha 不被 latest 降级 |
 | 空闲检查 | 会话刚被写过就推迟，`status` 说 update pending |
+| npm 装到一半被杀 | 退出码 1，日志点名杀死 npm 的信号，树、服务 pid、`journal`、`pinned` 都不变 |
 | 起不来的版本 | 回滚到旧版、钉住版本和原因、`status` 说 pinned、服务真实可用 |
 | 被钉住的版本 | 不重试 |
 | 整树校验 | 缺资源、缺 `index.html`、版本不符都判失败 |
@@ -119,7 +132,11 @@ log          /Users/you/.dsh/logs/update.log
 | 陈旧锁；跑两遍 | 陈旧锁被清掉；第二遍什么都不做 |
 | 手动运行 | 不带环境变量也能从配置文件找到服务 |
 
-已跑通的环境：macOS 26.5.1（arm64）、rustc 1.100.1、node v26.7.0、npm 11.19.0、dsh 0.2.2-rc.4 升 0.2.2-rc.5。全量 drill 约 10 分钟；临时目录最多两份 dsh 解包，约 3 GB，结束后删除（`KEEP=1` 保留）。
+全量 drill 在 macOS 上约 10 分钟，Linux 虚拟机里约 11 分钟；临时目录最多两份 dsh 解包，约 3 GB，结束后删除（`KEEP=1` 保留沙箱）。
+
+已跑通的环境（2026-12-09，二进制，82 条）：macOS 26.5.1（arm64）、rustc 1.100.1、node v26.7.0、npm 11.19.0；Ubuntu 24.04.5（arm64，OrbStack 虚拟机，systemd 255）、rustc 1.100.1、node v24.24.0、npm 11.21.3。两个平台都是 dsh 0.2.2-rc.4 升 0.2.2-rc.5。Linux 上另外实跑过一遍 `install.sh`（自己找到 `dsh-web.service`，没有 Release 二进制时退回源码编译），和一次真实的 rc.4 升 rc.5（由 timer 的单元触发，21 秒）。没验证的：x86_64 的 Linux 上更新器没跑过 drill；代码没有架构分支，但两台 x86_64 真机的内存都不够，见「已知边界」。
+
+没有 Linux 机器时怎么跑 Linux 的 drill：用 OrbStack 起一台虚拟机（`orbctl create -u drill ubuntu:24.04 dsh-drill`），装 `build-essential lsof curl xz-utils`；Node 用官方 tarball（对照 `SHASUMS256.txt` 校验）解到 `~/.local/node`；rustup 用 `--default-toolchain none` 装，版本由 `rust-toolchain.toml` 挑；`loginctl enable-linger`；把仓库拷进去，`PATH` 里带上 node 和 `~/.cargo/bin` 再跑 `drill.sh`。四个坑：Docker 容器不行，OrbStack 给容器的 cgroup 是只读的，用户管理器起不来；`/tmp` 在这些虚拟机里是 tmpfs，drill 的沙箱（两棵 1.2 GB 的树）算内存，机器要给到 4 GB 以上；cargo 自带的 HTTP 客户端在有些网络下拉不动 crates.io（同一台机器上 curl 是通的），换镜像后把依赖的 `.crate` 放进 `~/.cargo/registry/cache` 用 `--offline` 编；npm 缓存是冷的时候，每个阶段都要等一次完整的 669 包下载，冷缓存下别给单次调用设十分钟的超时。
 
 ## 持续集成
 
@@ -127,10 +144,10 @@ log          /Users/you/.dsh/logs/update.log
 
 | job | 什么时候跑 | 在哪 | 做什么 |
 | --- | --- | --- | --- |
-| `build` | 每次 push 和 PR | ubuntu | 按 `rust-toolchain.toml` 装钉死的 rustc（`1.100.1`，带 rustfmt 和 clippy），`cargo build`、`clippy -D warnings`、`fmt --check` 都 `--locked`；`sh -n` 四个脚本；跑二进制的两个只读探针 |
+| `build` | 每次 push 和 PR | ubuntu | 按 `rust-toolchain.toml` 装钉死的 rustc（`1.100.1`，带 rustfmt 和 clippy），`cargo build`、`clippy -D warnings`、`fmt --check`、`test` 都 `--locked`；`sh -n` 四个脚本；跑二进制的两个只读探针 |
 | `drill` | PR 和手动（`gh workflow run ci.yml`） | `macos-15` | 起 `drill.sh`，真 launchd、真 dsh web，约十分钟 |
 
-`build` 是每次 push 的门；`drill` 不在每次 push 上跑，因为它一次要装 3 GB、跑十分钟。本地改了 `main.rs` 之后自己跑 `UPDATER=… ./drill.sh`，别等 CI。
+`build` 是每次 push 的门；`drill` 不在每次 push 上跑，因为它一次要装 3 GB、跑十分钟。本地改了 `main.rs` 之后自己跑 `UPDATER=… ./drill.sh`，别等 CI。Linux 的 drill 不在 CI 里：托管 ubuntu runner 上有没有可用的 user manager 没有验证过，只在 macOS 上的 OrbStack 虚拟机或真机上跑。
 
 两个坑，都踩过：
 
@@ -141,9 +158,11 @@ log          /Users/you/.dsh/logs/update.log
 
 ```
 ARCHITECTURE.md                    它怎么工作、为什么这样设计（改代码之前读）
-install.sh                         一条命令装好，只需要 dsh web 的 launchd label
+install.sh                         一条命令装好，只需要知道 dsh web 的 launchd label（macOS）或 user 单元（Linux）
 dsh-update-rs/src/main.rs          更新器（run / status，另有两个只读探针供 drill 用）
 launchd/dsh-update.plist.template  job 的 plist 模板
+systemd/dsh-update.service         Linux 的 oneshot 单元（install.sh 渲染）
+systemd/dsh-update.timer           Linux 的每小时 timer
 drill.sh                           端到端验证，同一套断言测 sh 和二进制
 drill/service.sh                   drill 用：drill 服务的 wrapper，能拒绝启动指定版本来模拟起不来
 dsh-update.sh                      第一版（POSIX sh），已停用，保留一个版本周期供对照

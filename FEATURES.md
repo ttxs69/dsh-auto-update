@@ -9,20 +9,21 @@
 | 空闲检查：会话树 120 分钟内有写入就不动 | 可用 | `sessions_busy`，`--force` 跳过 | `drill.sh` 阶段 2 |
 | 暂存安装、整树校验、两次 rename 换目录；运行中的树全程不被碰 | 可用 | `install_staged`、`tree_complete` | `drill.sh` 阶段 5、6（通过 `tree-ok` 探针） |
 | 探测：端口由一个不是重启前的进程应答 401 或 200 | 可用 | `probe`、`port_owner`、`http_status` | `drill.sh` 阶段 3、6 |
-| 回滚：旧树换回去，不碰网络；钉住版本和原因；发一条 macOS 通知 | 可用 | `fail`、`apply` 的 `prev` 分支、`notify` | `drill.sh` 阶段 3、4 |
+| 回滚：旧树换回去，不碰网络；钉住版本和原因；发一条通知（macOS 通知中心，Linux `notify-send`） | 可用 | `fail`、`apply` 的 `prev` 分支、`notify` | `drill.sh` 阶段 3、4 |
 | 对账：换目录后重启前被杀则撤销；重启后没应答被杀则回滚；换到一半被杀则挪回旧树 | 可用 | `reconcile`、`journal` | `drill.sh` 阶段 7、8、9 |
+| npm 装到一半被杀：日志点名信号，树、服务 pid、记录都不变，不钉版本 | 可用 | `npm_install` 的失败分支 | `drill.sh` 阶段 2b |
 | 记录和钉住的文件先写临时名再 rename | 可用 | `write_atomic` | 人工 |
 | 陈旧锁：pid 不在或比锁还老就清掉 | 可用 | `lock`、`process_started` | `drill.sh` 阶段 10 |
 | `status` 一行给结论和下一步，previous 带体积 | 可用 | `status`、`state_line` | `drill.sh` 阶段 2、4、6b |
 | 手动运行从 `~/.dsh/update/env` 读机器设置 | 可用 | `Settings::load` | `drill.sh` 阶段 11 |
-| 一条命令安装：自己找 label，下载 Release 二进制并校验 SHA256SUMS（不过就退回 cargo），渲染 plist，加载 job，当场跑一次 | 可用 | `install.sh`、`.github/workflows/release.yml` | 干净 clone、PATH 里没有 cargo：下载、校验、装上，哈希和 Release 一致；篡改过的 SHA256SUMS：拒绝、退回源码 |
-| 发版：打 `v*` tag，CI 编 arm64 二进制并附 `SHA256SUMS` | 可用 | `release.yml` | v0.1.0，run 48213488183 |
-| 端到端验证：真 npm 安装、真 launchd、真 dsh web；同一套断言测 sh 和二进制；全部通过 `run` / `status` 驱动，不碰内部函数 | 可用 | `drill.sh`、`drill/service.sh` | 2026-12-09 两个版本各 72 条全绿 |
-| CI：每次 push 做 build / clippy / fmt / sh -n / 探针，PR 和手动跑 drill | 可用 | `.github/workflows/ci.yml`、`dsh-update-rs/rust-toolchain.toml` | run 48105517109：build 和 drill 都 success |
+| 一条命令安装：自己找 label（macOS）或 user 单元（Linux），下载 Release 二进制并校验 SHA256SUMS（不过就退回 cargo），渲染 plist 或 systemd 单元，加载 job，当场跑一次 | 可用 | `install.sh`、`systemd/dsh-update.service`、`systemd/dsh-update.timer`、`.github/workflows/release.yml` | 干净 clone、PATH 里没有 cargo：下载、校验、装上，哈希和 Release 一致；篡改过的 SHA256SUMS：拒绝、退回源码。Linux：在虚拟机上实跑，自己找到 `dsh-web.service`，没有 Release 二进制时退回源码编译，首装那一屏是 `up to date` |
+| 发版：打 `v*` tag，CI 在 macOS 和 ubuntu 上各编一个二进制并附一份 `SHA256SUMS` | 可用（Linux 二进制要等下一个 tag） | `release.yml` | v0.1.0，run 48213488183（只有 macOS arm64） |
+| 端到端验证：真 npm 安装、真 launchd 或真 systemd --user、真 dsh web；同一套断言测 sh 和二进制；全部通过 `run` / `status` 驱动，不碰内部函数 | 可用 | `drill.sh`、`drill/service.sh` | 2026-12-09 二进制在 macOS 和 Linux（arm64 虚拟机）各 82 条全绿；sh 版 72 条是 2026-12-08，macOS |
+| CI：每次 push 做 build / clippy / fmt / test / sh -n / 探针，PR 和手动跑 drill | 可用 | `.github/workflows/ci.yml`、`dsh-update-rs/rust-toolchain.toml` | run 48105517109：build 和 drill 都 success |
 | 与现有方案的差异 | 可用 | `README.md`「现有方案」 | 2026-12-08 调研，见 EVENTS |
 | 架构文档：三个部分、五个原理、它不知道的事、改哪里看哪一节 | 可用 | `ARCHITECTURE.md` | 改 `apply` / `install_staged` / `reconcile` / `fail` 必须同步对应节（AGENTS.md 红线） |
 | 精确判断有没有 turn 在跑，替代 mtime | 不做 | — | 进程内外都没有比 mtime 更可靠的信号，见 TODO |
-| Linux / systemd timer | 不做 | — | 没有机器可验证，见 TODO |
+| Linux / systemd user timer | 可用（arm64 验证过，x86_64 没跑过 drill） | `restart`、`service_state`、`port_owner`、`process_started`、`notify` 的 `cfg(target_os)` 分支；`systemd/dsh-update.service`、`systemd/dsh-update.timer`；`install.sh` 和 `drill.sh` 的 Linux 分支 | Ubuntu 24.04.5 arm64（OrbStack 虚拟机）drill 82 条全绿；由 timer 的单元触发一次 rc.4 升 rc.5，21 秒；跨目标 `cargo clippy --target x86_64-unknown-linux-gnu -- -D warnings` 无警告；见 TODO 2 |
 | 做成 dsh 插件 | 不做 | — | 重启这一环在进程内做不干净，见 EVENTS |
 | 连续失败熔断 | 不做 | — | 代价是 registry 坏掉时每小时重试 |
 | 宿主起不来时先安全模式 | 不做 | — | 回滚本体已能解决插件不兼容 |
