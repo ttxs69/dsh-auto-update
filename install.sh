@@ -4,9 +4,11 @@
 #   ./install.sh                     the only thing it needs to know: the launchd label of dsh web
 #   DSH_UPDATE_LABEL=<label> ./install.sh
 #
-# It builds the binary from dsh-update-rs/ (needs cargo), finds node, npm and the npm prefix by itself,
-# renders the plist, loads the job, runs one check and prints the status. Run it again any time: it
-# reloads the job with the current binary and plist.
+# It downloads the newest release binary for this arch and checks it against SHA256SUMS (falling back to
+# building from dsh-update-rs/ with cargo when there is no release, the checksum does not match, or
+# DSH_UPDATE_FROM_SOURCE=1), finds node, npm and the npm prefix by itself, renders the plist, loads the
+# job, runs one check and prints the status. Run it again any time: it reloads the job with the current
+# binary and plist.
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -34,9 +36,9 @@ if [ -z "$LABEL" ]; then
   echo "using $LABEL"
 fi
 
+# cargo is optional: the release binary is preferred, and cargo is the fallback.
 CARGO=$(command -v cargo 2>/dev/null || true)
 [ -n "$CARGO" ] || CARGO="$HOME/.cargo/bin/cargo"
-[ -x "$CARGO" ] || die "cargo not found; install it from https://rustup.rs (or put it on PATH)"
 NODE=$(command -v node 2>/dev/null || true)
 NPM=$(command -v npm 2>/dev/null || true)
 [ -n "$NODE" ] && [ -n "$NPM" ] || die "node and npm must be on PATH"
@@ -60,10 +62,42 @@ done
 DOMAIN="gui/$(id -u)"
 BIN_DST="$HOME/.dsh/bin/dsh-update"
 
-echo "building dsh-update"
-(cd "$HERE/dsh-update-rs" && "$CARGO" build --release --quiet) || die "cargo build failed"
-BIN="$HERE/dsh-update-rs/target/release/dsh-update"
-[ -x "$BIN" ] || die "cargo produced no binary at $BIN"
+# Where the binary comes from: the newest GitHub Release for this arch, checked against SHA256SUMS,
+# else built from source with cargo. A downloaded binary runs npm and launchctl as this user, so a
+# mismatch is fatal for the download, never for the install: it just falls back to cargo.
+RELEASE_REPO=ttxs69/dsh-auto-update
+BIN=""
+download_release() {
+  arch=$(uname -m)
+  base="https://github.com/$RELEASE_REPO/releases/latest/download"
+  tmp=$(mktemp -d) || return 1
+  echo "downloading dsh-update-$arch from the latest release"
+  curl -fsSL --proto '=https' -o "$tmp/dsh-update" "$base/dsh-update-$arch" 2>/dev/null || { rm -rf "$tmp"; return 1; }
+  curl -fsSL --proto '=https' -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" 2>/dev/null || { rm -rf "$tmp"; return 1; }
+  expected=$(awk -v f="dsh-update-$arch" '$2 == f { print $1 }' "$tmp/SHA256SUMS")
+  [ -n "$expected" ] || { echo "the release has no checksum for $arch; building from source"; rm -rf "$tmp"; return 1; }
+  got=$(shasum -a 256 "$tmp/dsh-update" | awk '{ print $1 }')
+  if [ "$got" != "$expected" ]; then
+    echo "the download does not match SHA256SUMS (got $got, expected $expected); building from source" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  chmod 700 "$tmp/dsh-update"
+  BIN="$tmp/dsh-update"
+}
+build_from_source() {
+  [ -x "$CARGO" ] || die "no release binary for $(uname -m) and no cargo; install cargo from https://rustup.rs"
+  echo "building dsh-update"
+  (cd "$HERE/dsh-update-rs" && "$CARGO" build --release --quiet) || die "cargo build failed"
+  BIN="$HERE/dsh-update-rs/target/release/dsh-update"
+  [ -x "$BIN" ] || die "cargo produced no binary at $BIN"
+}
+# DSH_UPDATE_FROM_SOURCE=1 skips the download for anyone who would rather trust their own toolchain.
+if [ "${DSH_UPDATE_FROM_SOURCE:-0}" = 1 ]; then
+  build_from_source
+else
+  download_release || build_from_source
+fi
 
 mkdir -p "$HOME/.dsh/bin" "$HOME/.dsh/update" "$HOME/.dsh/logs" "$HOME/Library/LaunchAgents"
 cp "$BIN" "$BIN_DST" && chmod 700 "$BIN_DST" || die "cannot write $BIN_DST"

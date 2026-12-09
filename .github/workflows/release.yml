@@ -1,0 +1,39 @@
+name: Release
+
+# On a tag v*: build the updater for the arch this repo has verified (arm64), attach it with a checksum,
+# and let install.sh prefer it over building from source. A downloaded binary runs npm and launchctl as
+# the user, so the checksum is the gate; install.sh refuses an unsigned or mismatched download and falls
+# back to cargo.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # No install step: the runner ships rustup, and rust-toolchain.toml pins the channel.
+      - name: Build
+        run: cargo build --release --locked
+        working-directory: dsh-update-rs
+
+      - name: Name the artifact by arch
+        run: |
+          arch=$(uname -m)
+          cp dsh-update-rs/target/release/dsh-update "dsh-update-$arch"
+          shasum -a 256 "dsh-update-$arch" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attach to the release
+        run: |
+          tag=${GITHUB_REF_NAME}
+          gh release create "$tag" --title "$tag" --notes "Built by release.yml from $tag. install.sh downloads the file for your arch and checks it against SHA256SUMS." || true
+          gh release upload "$tag" "dsh-update-$(uname -m)" SHA256SUMS --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
