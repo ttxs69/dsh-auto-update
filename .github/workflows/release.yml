@@ -41,10 +41,14 @@ jobs:
     steps:
       - name: The tag must exist
         run: git ls-remote --exit-code --tags "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${TAG}" > /dev/null
+      # --repo on every gh call: this job has no checkout, and without it gh runs git to infer the
+      # repository and fails with "not a git repository". A release that already exists is left alone, so
+      # the workflow can be re-run; any other failure is reported instead of swallowed.
       - name: Create the release
         run: |
-          gh release create "${TAG}" --title "${TAG}" \
-            --notes "Built by release.yml from ${TAG}. install.sh downloads the file for your OS and arch and checks it against SHA256SUMS." || true
+          gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 && exit 0
+          gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" --title "${TAG}" \
+            --notes "Built by release.yml from ${TAG}. install.sh downloads the file for your OS and arch and checks it against SHA256SUMS."
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -64,7 +68,7 @@ jobs:
       - name: Attach the binary
         run: |
           cp dsh-update-rs/target/release/dsh-update "dsh-update-$(uname -m)"
-          gh release upload "${TAG}" "dsh-update-$(uname -m)" --clobber
+          gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" "dsh-update-$(uname -m)" --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -89,7 +93,7 @@ jobs:
       - name: Attach the binary
         run: |
           cp dsh-update-rs/target/release/dsh-update "dsh-update-linux-$(uname -m)"
-          gh release upload "${TAG}" "dsh-update-linux-$(uname -m)" --clobber
+          gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" "dsh-update-linux-$(uname -m)" --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -104,9 +108,9 @@ jobs:
     steps:
       - name: Write SHA256SUMS from the release assets and attach it
         run: |
-          gh release download "${TAG}" -p 'dsh-update-*'
+          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" -p 'dsh-update-*'
           sha256sum dsh-update-* > SHA256SUMS
           cat SHA256SUMS
-          gh release upload "${TAG}" SHA256SUMS --clobber
+          gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" SHA256SUMS --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
