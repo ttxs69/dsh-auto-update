@@ -4,6 +4,8 @@
 
 ## 2026-12-09
 
+- **证伪 · 「读启动日志补插件检查」是个不存在的选项**。按「穷尽设计空间」复盘时把它列为漏掉的选项，以为 dsh 启动时会打印 `SKIPPED` / `DEGRADED` 之类的 boot 摘要。查了三条证据：沙箱里起一个干净的 `dsh web`，stdout 只有一行 URL；那两个词是 dsh-upgrade-guard 自己的，它从浏览器页面的 `window.__DSH_BOOT__` 算出来；`__DSH_BOOT__` 不在静态 `index.html` 里，是服务端注入的，`GET /` 先过 401。要读它更新器就得拿 launch token 换 cookie，也就是持有一个能登录 dsh 的凭据，违反它自己的红线。结论：「新版能启动但插件坏掉，不会回滚」这条已知边界的真解法只有起第二个实例，之前拒了，理由不变。
+- **决策 · 发 Release 二进制，install.sh 优先下载**。CI 已经在 macOS runner 上编过了，多一步 `upload` 就能让没装 cargo 的机器一条命令装上。下载的文件以用户身份跑 `npm` 和 `launchctl`，所以 `SHA256SUMS` 是执行前的门，不过就退回 cargo，绝不带着疑问执行。只发 arm64：只有这台机器验证过，Intel 自动退回源码编译。两条路径都实测：干净 clone 加没有 cargo 的 PATH 装出来的哈希和 Release 一致；篡改过的 SHA256SUMS 被拒。
 - **重整 · drill 按「测行为不测实现」过了一遍**。逐条问两个问题：把行为改坏，这条还过不过？只改内部，这条挂不挂？发现四处：阶段 5 直接调 `tree_ok`（内部函数，sh 里靠 source，Rust 里靠专门加的探针），改成通过 `run` 制造一棵缺了前端资源的 `PREV` 加一条 journal，验运行结束时 live 树是完整的；阶段 1 十对 semver 合成一条断言，错了不知道哪对，拆成十条；阶段 10 比最后一行日志去掉时间戳，日志文案是实现，改成比树、pid、journal；阶段 8、9 的 journal 里写 `1` 当 pid，是个魔数，改成 `dead_pid`。阶段 2、3、4、6、6b、7、8、9、11 本来就是行为测试，没动。断言从 62 变 72。
 - **踩坑 · 两个 drill 并行会打架**。为了省时间同时起了 sh 和二进进两个 drill，它们共用端口 34567 和一个 launchd label。杀掉一个之后另一个的阶段 3 立刻失败：被杀的那个 launchd 服务还在占端口，新一轮的 `service()` 起的实例绑不上，更新器找不到该回滚的进程。drill 的端口检查只在启动时做一次，所以没拦住。改法：报错时打印占用者的 pid 和命令；README 写明一次只能跑一个。
 - **踩坑 · 工作流里 `curl … | sh` 装 rustup 会 `exec` 掉那一步的 shell**。第一次 CI 的 `build` 21 秒就 success，API 里只记了两步、第二步 `conclusion` 是 `null`。日志里 `Rust is installed now` 之后紧接着就是 `cargo:rerun-if-env-changed`，说明后面的步骤全并在同一步里跑，`GITHUB_PATH` 那行根本没执行，job 能过是因为 `ubuntu-latest` 镜像本来就带 cargo。改法：不装任何东西，靠 `rust-toolchain.toml` 让 `cargo` 第一次用时自己装钉死的那一版。好处是钉版本只在仓库里一处，本地和 CI 不可能漂；坏处是第一次 `cargo` 调用多花十几秒下载。

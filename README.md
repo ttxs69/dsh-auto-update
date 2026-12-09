@@ -38,9 +38,11 @@ cd dsh-auto-update
 ./install.sh
 ```
 
-`install.sh` 只需要知道一件事：dsh web 是以哪个 launchd label 在跑。它会自己在 `~/Library/LaunchAgents` 里找运行 dsh 的那个，找到就打印 `using <label>`；找不到或有多个，会让你用 `DSH_UPDATE_LABEL=<label> ./install.sh` 指定。然后它用 cargo 编译二进制，找 node、npm 和 npm 前缀，渲染 plist，加载 job，当场跑一次检查，最后打印 `status`。再跑一次就是重装：用当前的二进制和 plist 重载 job。
+`install.sh` 只需要知道一件事：dsh web 是以哪个 launchd label 在跑。它会自己在 `~/Library/LaunchAgents` 里找运行 dsh 的那个，找到就打印 `using <label>`；找不到或有多个，会让你用 `DSH_UPDATE_LABEL=<label> ./install.sh` 指定。然后它从最新的 GitHub Release 下载本机架构的二进制（约 450 KB），对照 `SHA256SUMS` 校验，校验不过就改用 cargo 从源码编译；再找 node、npm 和 npm 前缀，渲染 plist，加载 job，当场跑一次检查，最后打印 `status`。再跑一次就是重装。
 
-它做了什么假设：dsh web 已经作为 LaunchAgent 在跑（没有的话 job 每次都会跳过，`install.sh` 也会警告）；机器上有 cargo（没有的话 `rustup.rs`）；node 在 PATH 上且和 npm 的前缀一致。
+为什么要校验：这个二进制以你的身份跑 `npm i -g` 和 `launchctl`，所以下载来的文件必须和 Release 里附带的 `SHA256SUMS` 一致才会被执行；不一致就当没下载过，退回源码编译。想跳过下载只信自己的工具链，用 `DSH_UPDATE_FROM_SOURCE=1 ./install.sh`。
+
+它做了什么假设：dsh web 已经作为 LaunchAgent 在跑（没有的话 job 每次都会跳过，`install.sh` 也会警告）；node 在 PATH 上且和 npm 的前缀一致；没有 cargo 时，Release 里有本机架构的二进制（现在只有 arm64，因为只有这台机器验证过；Intel 会自动退回源码编译）。
 
 卸载：
 
@@ -80,7 +82,7 @@ log          /Users/you/.dsh/logs/update.log
 
 第一版是 300 行 POSIX sh，能用，但每一种「脆弱」都踩到了：退出码是隐式全局，一个 `rm` 覆盖了前一行 `apply` 的 `$?`，让 CRITICAL 分支永远走不到；macOS 的 `ps` 没有 `etimes`，改用 `lstart` 再用 `date -j` 换算；返回码 0/1/2 编码三种结果，三处调用方各自解码；sh 没有局部变量，读者要扫全部函数才知道什么能改一个变量。Rust 里这些分别是 `Result`、一个 crate、一个 enum、真正的 `let`。
 
-代价：sh 版任何人 `cat` 一遍就能审计；二进制要信任构建产物。`install.sh` 从源码编译，所以你信任的是自己机器上的 cargo 和 `dsh-update-rs/src/main.rs`，不是一个下载来的文件。
+代价：sh 版任何人 `cat` 一遍就能审计；二进制要信任构建产物。`install.sh` 默认下载 Release 里的二进制，用 `SHA256SUMS` 保证它和 CI 从 `dsh-update-rs/src/main.rs` 编出来的一致；想只信自己机器上的工具链，`DSH_UPDATE_FROM_SOURCE=1` 从源码编。
 
 ## 现有方案
 
