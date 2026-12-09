@@ -5,6 +5,9 @@ name: Release
 # as the user, so the checksum is the gate; install.sh refuses a mismatched download and falls back to
 # cargo. The Linux artifact carries its OS in its name (dsh-update-linux-<arch>) so that a macOS runner
 # which happens to be Intel cannot overwrite it with dsh-update-x86_64.
+#
+# Every binary links glibc (Linux) dynamically, so one built on a newer image may not run on an older
+# distro. Both Linux builds therefore use the oldest image GitHub still offers, Ubuntu 22.04 (glibc 2.35).
 
 on:
   push:
@@ -33,9 +36,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # One build per Linux architecture, named dsh-update-linux-<uname -m of the runner>; install.sh derives
+  # the same name on the target (x86_64, or aarch64 on Arm servers and on the Linux that Docker
+  # desktops provide on Apple-silicon Macs).
   linux:
     needs: macos
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -50,7 +60,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # One checksum file for both binaries, written once both are on the release.
+  # One checksum file for every binary, written once all of them are on the release.
   sums:
     needs: [macos, linux]
     runs-on: ubuntu-latest

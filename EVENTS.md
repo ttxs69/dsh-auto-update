@@ -2,6 +2,11 @@
 
 带日期的事件日志：发布、故障、外部事件、关键决策。只追加，不改写。
 
+## 2026-12-10
+
+- **决策 · 不做容器化，也不把本机的 dsh web 迁进 Docker 的 Linux**。起因是「希望工具能在 Docker 里跑」，先后按「打包成镜像」和「迁进 OrbStack 的 Linux」理解了两轮，两次都偏了；用户要的只是「支持 Linux」。为此写的一份容器调研笔记已从历史里去掉。留下的事实另记在别处：Docker 容器里 systemd 的用户管理器起不来，所以 Linux 的 drill 不能在容器里跑（README「验证」）；dsh web 在容器里默认只绑回环、`--host 0.0.0.0` 被拒绝。
+- **决策 · Linux 的 Release 二进制出两个架构，都在 Ubuntu 22.04 上构建**。此前 `release.yml` 只有 x86_64，arm64 的 Linux（Arm 服务器，和 Docker 桌面版在 Apple 芯片上提供的那个 Linux）跑 `install.sh` 只能退回源码编译，而 cargo 在有些网络里拉不动 crates.io。二进制动态链接 glibc，在 24.04 上构建的可能在 22.04 上跑不起来，所以矩阵是 `ubuntu-22.04` 和 `ubuntu-22.04-arm`，取 GitHub 仍提供的最老的镜像（glibc 2.35）。产物名 `dsh-update-linux-x86_64`、`dsh-update-linux-aarch64`，由 runner 的 `uname -m` 决定，`install.sh` 在目标机上用同样的方法拼出来。
+
 ## 2026-12-09
 
 - **更正 · npm 的内存峰值不是「常驻 1.9 GB」**。那个数是虚拟机上按进程 RSS 两秒采样的峰值，RSS 含可回收的文件页。在 3 GB 上限的容器里用 cgroup 的 `memory.peak` 重测：冷缓存安装两次都能完成，峰值 1329 MB 和 1155 MB；热缓存时峰值等于上限 3072 MB，是文件页缓存涨满。加上 4 GiB 上限下被 OOM 杀时 npm 的匿名页 1.5 到 1.7 GB，这一步的不可回收内存在 1.2 到 1.9 GB 之间。结论不变（1.7 GB 加 1 GB swap 的机器不够），数字改成区间。

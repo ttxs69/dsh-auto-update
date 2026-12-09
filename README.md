@@ -30,7 +30,7 @@ cd dsh-auto-update
 
 为什么要校验：这个二进制以你的身份跑 `npm i -g` 和 `launchctl`（Linux 上是 `systemctl --user`），所以下载来的文件必须和 Release 里附带的 `SHA256SUMS` 一致才会被执行；不一致就当没下载过，退回源码编译。想跳过下载只信自己的工具链，用 `DSH_UPDATE_FROM_SOURCE=1 ./install.sh`。
 
-它做了什么假设：dsh web 已经作为 LaunchAgent（macOS）或 systemd --user 单元（Linux）在跑，没有的话 job 每次都会跳过，`install.sh` 也会警告；node 在 PATH 上，macOS 上还要和 npm 的前缀一致；Linux 上 npm 全局前缀必须是你自己的（更新器以你的身份跑 `npm i -g`，不用 sudo，前缀归 root 就每次都失败，`install.sh` 会直接拒绝）；没有 cargo 时 Release 里要有本机架构的二进制，现在只有 v0.1.0 的 `dsh-update-arm64`，其余情况自动退回源码编译。
+它做了什么假设：dsh web 已经作为 LaunchAgent（macOS）或 systemd --user 单元（Linux）在跑，没有的话 job 每次都会跳过，`install.sh` 也会警告；node 在 PATH 上，macOS 上还要和 npm 的前缀一致；Linux 上 npm 全局前缀必须是你自己的（更新器以你的身份跑 `npm i -g`，不用 sudo，前缀归 root 就每次都失败，`install.sh` 会直接拒绝）；没有 cargo 时 Release 里要有本机架构的二进制：v0.2.0 起有 macOS 的 `dsh-update-arm64`，和 Linux 的 `dsh-update-linux-x86_64`、`dsh-update-linux-aarch64`（都在 Ubuntu 22.04 上构建，glibc 2.35 及以上的发行版都能跑）；其它情况自动退回源码编译。
 
 Linux 上多两件事：`dsh-update.timer` 要在没有登录会话时也走，需要 linger（`loginctl enable-linger`），`install.sh` 会开，开不了会警告；通知走 `notify-send`，服务器上没有桌面，通常没人收到，回滚和失败只留在日志和 `status` 里。
 
