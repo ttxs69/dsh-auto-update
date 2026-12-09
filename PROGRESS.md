@@ -4,6 +4,7 @@
 
 ## 2026-12-09
 
+- **Linux 支持**（`d399a85`）：五个函数按 `cfg(target_os)` 分支（`systemctl --user restart` 和 `is-active`、没有 lsof 时用 `ss`、`ps -o etimes`、`notify-send`），新增 `DSH_UPDATE_NODE_DIR`，`systemd/dsh-update.service` 和 `.timer`，`install.sh`、`drill.sh`、`release.yml` 的 Linux 分支。npm 被信号杀死时日志点名信号，drill 加阶段 2b。二进制在 macOS 和 Linux（Ubuntu 24.04 arm64，OrbStack 虚拟机）各 82 条全绿；Linux 上 `install.sh` 实跑一遍，并由 timer 的单元触发一次 rc.4 升 rc.5。x86_64 的 Linux 没跑过 drill，见 TODO 2。
 - **Release 二进制，`install.sh` 不再需要 cargo**（`722887f`）：`release.yml` 在 `v*` tag 上编 arm64 二进制，附 `SHA256SUMS`；`install.sh` 先下载并校验，没有 Release、校验不过、或 `DSH_UPDATE_FROM_SOURCE=1` 时退回 cargo。校验是门：这个二进制以用户身份跑 `npm` 和 `launchctl`。两条路径都实测过：干净 clone 加没有 cargo 的 PATH 装出来的哈希和 Release 一致；篡改过的 `SHA256SUMS` 被拒。v0.1.0 是第一个 Release。
 - **drill 按「测行为不测实现」重整**（`b10f50c`）：阶段 5 从直接调 `tree_ok` 改成通过 `run` 驱动，验「坏树不会被换上去」这个可观察的承诺；阶段 1 拆成每对一条断言，失败能看见是哪一对；阶段 10 不再比日志整句，改比树、pid、journal 三个可观察量；阶段 8、9 的 journal 里的 `1` 改成有名字的 `dead_pid`。两个版本各 72 条全绿。
 - **GitHub CI**（`93b8cf9`、`f59a372`、`626d976`）：`build` 在 ubuntu 上每次 push 跑，`drill` 在 `macos-15` 上 PR 和手动跑。钉版本靠 `rust-toolchain.toml`，工作流里不装任何东西。顺带把 clippy 的 16 条清掉、`cargo fmt` 过了一遍，本地 drill 仍 62 条。CI 上的 drill 第一次排不上队被取消，换 `macos-15` 后 62 条全绿（run 48105517109）。
