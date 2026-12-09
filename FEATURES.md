@@ -20,6 +20,7 @@
 | 端到端验证：真 npm 安装、真 launchd、真 dsh web；同一套断言测 sh 和二进制；全部通过 `run` / `status` 驱动，不碰内部函数 | 可用 | `drill.sh`、`drill/service.sh` | 2026-12-09 两个版本各 72 条全绿 |
 | CI：每次 push 做 build / clippy / fmt / sh -n / 探针，PR 和手动跑 drill | 可用 | `.github/workflows/ci.yml`、`dsh-update-rs/rust-toolchain.toml` | run 48105517109：build 和 drill 都 success |
 | 与现有方案的差异 | 可用 | `README.md`「现有方案」 | 2026-12-08 调研，见 EVENTS |
+| 架构文档：三个部分、五个原理、它不知道的事、改哪里看哪一节 | 可用 | `ARCHITECTURE.md` | 改 `apply` / `install_staged` / `reconcile` / `fail` 必须同步对应节（AGENTS.md 红线） |
 | 精确判断有没有 turn 在跑，替代 mtime | 不做 | — | 进程内外都没有比 mtime 更可靠的信号，见 TODO |
 | Linux / systemd timer | 不做 | — | 没有机器可验证，见 TODO |
 | 做成 dsh 插件 | 不做 | — | 重启这一环在进程内做不干净，见 EVENTS |

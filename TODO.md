@@ -34,3 +34,5 @@
 - [x] 旧树的清理策略：确认后的下一轮删掉；drill 加阶段 6b（2026-12-08）
 - [x] 安装回到一条命令（`install.sh` 只认 label，当场跑一次）；`status` 带下一步；不做成插件的决策（2026-12-08）
 - [x] 用 Rust 重写；drill 用 `UPDATER` 同时测两个版本，各 62 条全绿；本机换成二进制；sh 版停用保留（2026-12-08）
+- [x] Release 二进制加 `SHA256SUMS`，`install.sh` 不再需要 cargo（2026-12-09）
+- [x] 架构文档 `ARCHITECTURE.md`，README 和 AGENTS.md 链过去（2026-12-09）
