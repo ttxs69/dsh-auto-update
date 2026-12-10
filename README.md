@@ -32,7 +32,7 @@ cd dsh-auto-update
 
 连不上 GitHub 时：`DSH_UPDATE_DOWNLOAD_BASE=<url> ./install.sh` 让它从别的根下载同名文件（rustup 的 `RUSTUP_UPDATE_ROOT`、Homebrew 的 `HOMEBREW_BOTTLE_DOMAIN` 是同一个做法）。要知道的一点：`SHA256SUMS` 和二进制来自同一个根，所以校验和挡的是传输损坏，挡不住一个提供假文件的镜像。退回源码编译那条路不依赖 registry：依赖连源码放在 `dsh-update-rs/vendor/`，编译带 `--offline`，只有 rustup 第一次装钉死的工具链时需要联网。
 
-它做了什么假设：dsh web 已经作为 LaunchAgent（macOS）或 systemd --user 单元（Linux）在跑，没有的话 job 每次都会跳过，`install.sh` 也会警告；node 在 PATH 上，macOS 上还要和 npm 的前缀一致；Linux 上 npm 全局前缀必须是你自己的（更新器以你的身份跑 `npm i -g`，不用 sudo，前缀归 root 就每次都失败，`install.sh` 会直接拒绝）；没有 cargo 时 Release 里要有本机架构的二进制：v0.2.0 起有 macOS 的 `dsh-update-arm64`，和 Linux 的 `dsh-update-linux-x86_64`、`dsh-update-linux-aarch64`（v0.2.0 的 Linux 二进制在 Ubuntu 22.04 上构建，要 glibc 2.35 及以上；之后的版本是静态链接的 musl 二进制，不依赖系统的 glibc）；其它情况自动退回源码编译。
+它做了什么假设：dsh web 已经作为 LaunchAgent（macOS）或 systemd --user 单元（Linux）在跑，没有的话 job 每次都会跳过，`install.sh` 也会警告；node 在 PATH 上，macOS 上还要和 npm 的前缀一致；Linux 上 npm 全局前缀必须是你自己的（更新器以你的身份跑 `npm i -g`，不用 sudo，前缀归 root 就每次都失败，`install.sh` 会直接拒绝）；没有 cargo 时 Release 里要有本机架构的二进制：v0.2.0 起有 macOS 的 `dsh-update-arm64`，和 Linux 的 `dsh-update-linux-x86_64`、`dsh-update-linux-aarch64`（Linux 的是静态链接的 musl 二进制，不依赖系统的 glibc，v0.2.1 起）；其它情况自动退回源码编译。
 
 Linux 上多两件事：`dsh-update.timer` 要在没有登录会话时也走，需要 linger（`loginctl enable-linger`），`install.sh` 会开，开不了会警告；通知走 `notify-send`，服务器上没有桌面，通常没人收到，回滚和失败只留在日志和 `status` 里。
 

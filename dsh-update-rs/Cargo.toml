@@ -1,6 +1,6 @@
 [package]
 name = "dsh-update"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Keep dsh web on npm latest on this Mac: install when idle, restart under launchd, probe, roll back"
 license = "MIT"
