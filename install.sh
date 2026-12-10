@@ -4,9 +4,15 @@
 #   ./install.sh                     the only thing it needs to know: what runs dsh web: a launchd label
 #                                    on macOS, a systemd --user unit on Linux
 #   DSH_UPDATE_LABEL=<label|unit> ./install.sh
+#   DSH_UPDATE_DOWNLOAD_BASE=<url> ./install.sh   take the release files from that root instead of github.com
 #
 # macOS: a LaunchAgent in ~/Library/LaunchAgents. Linux: dsh-update.service and dsh-update.timer in
 # ~/.config/systemd/user; the timer only ticks without a login session when linger is on.
+#
+# DSH_UPDATE_DOWNLOAD_BASE is for a network that cannot reach github.com: any root that serves the same
+# file names. SHA256SUMS is taken from the same root, so it catches a damaged download, not a bad mirror.
+# The source fallback builds --offline from the dependencies vendored in dsh-update-rs/vendor; only
+# rustup, when it has to install the pinned toolchain, needs the network.
 #
 # It downloads the newest release binary for this arch and checks it against SHA256SUMS (falling back to
 # building from dsh-update-rs/ with cargo when there is no release, the checksum does not match, or
@@ -110,7 +116,7 @@ download_release() {
   arch=$(uname -m)
   # Linux carries its OS in the name: a macOS runner that happens to be Intel must not overwrite it.
   if [ "$OS" = Linux ]; then name="dsh-update-linux-$arch"; else name="dsh-update-$arch"; fi
-  base="https://github.com/$RELEASE_REPO/releases/latest/download"
+  base="${DSH_UPDATE_DOWNLOAD_BASE:-https://github.com/$RELEASE_REPO/releases/latest/download}"
   tmp=$(mktemp -d) || return 1
   echo "downloading $name from the latest release"
   curl -fsSL --proto '=https' -o "$tmp/dsh-update" "$base/$name" 2>/dev/null || { rm -rf "$tmp"; return 1; }
@@ -127,9 +133,11 @@ download_release() {
   BIN="$tmp/dsh-update"
 }
 build_from_source() {
-  [ -x "$CARGO" ] || die "no release binary for $(uname -s)/$(uname -m) and no cargo; install cargo from https://rustup.rs"
-  echo "building dsh-update"
-  (cd "$HERE/dsh-update-rs" && "$CARGO" build --release --quiet) || die "cargo build failed"
+  [ -x "$CARGO" ] || die "could not download dsh-update for $(uname -s)/$(uname -m) and there is no cargo to build it. Check the network, point DSH_UPDATE_DOWNLOAD_BASE at a root that serves the release files, or install cargo from https://rustup.rs"
+  echo "building dsh-update from source (offline, from dsh-update-rs/vendor)"
+  # --locked: exactly the versions in Cargo.lock. --offline: the dependencies are vendored, so nothing
+  # here needs a registry, which is the point on the networks where the download failed in the first place.
+  (cd "$HERE/dsh-update-rs" && "$CARGO" build --release --locked --offline --quiet) || die "cargo build failed"
   BIN="$HERE/dsh-update-rs/target/release/dsh-update"
   [ -x "$BIN" ] || die "cargo produced no binary at $BIN"
 }

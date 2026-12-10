@@ -27,7 +27,9 @@ QUICK=1 ./drill.sh                             # 约 2 分钟：改的时候快�
 UPDATER=$PWD/dsh-update-rs/target/release/dsh-update ./drill.sh   # 测二进制；改了 main.rs 必须全绿
 ```
 
-CI 跑的是上面同一组命令（`.github/workflows/ci.yml`）：`build` 每次 push，`drill` 在 PR 和手动。`drill` 在 CI 上一次十分钟加排队，所以本地改完先自己跑，别拿 CI 当第一次反馈。
+依赖在 `dsh-update-rs/vendor/`（`semver` 一个包）：改了 `Cargo.toml` 之后在 `dsh-update-rs/` 里跑 `cargo vendor vendor`，和 `.cargo/config.toml` 一起提交。发版的 Linux 二进制是在官方 `rust:<版本>-alpine` 镜像里编的 musl，镜像版本从 `rust-toolchain.toml` 读。
+
+CI 跑的是上面同一组命令（`.github/workflows/ci.yml`）：`build` 和 `musl` 每次 push，`drill` 在 PR 和手动。`drill` 在 CI 上一次十分钟加排队，所以本地改完先自己跑，别拿 CI 当第一次反馈。
 
 ## 跟踪文档
 

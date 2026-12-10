@@ -4,6 +4,7 @@
 
 ## 2026-12-10
 
+- **发版三项改进：musl、vendor、下载根**：Linux 二进制改成官方 alpine 镜像里构建的静态 musl，`release.yml` 的 Linux job 不再绑 ubuntu-22.04，上传前验证静态和可执行；`ci.yml` 加 `musl` job 每次 push 在两个架构上验证。依赖 vendor 进仓库（`semver`，188 KB），`install.sh` 的源码回退改成 `--locked --offline`。新增 `DSH_UPDATE_DOWNLOAD_BASE` 覆盖下载根。本地验证：两个架构的 musl 二进制各在一台 glibc 真机上跑过探针；空的 `CARGO_HOME` 加 `--offline` 能编过；下载根的三种情况在 macOS 和 Linux 上各验一遍。依据见 EVENTS 当天的调研条目。
 - **v0.2.0：Linux 的 Release 二进制**（`bce11c9`、`6e1997c`、`5cafc68`、`17f5b7b`）：`release.yml` 的 Linux job 改成矩阵 `ubuntu-22.04` 和 `ubuntu-22.04-arm`，产物 `dsh-update-linux-x86_64`、`dsh-update-linux-aarch64`，都在 22.04 上构建。Release 对象改由 ubuntu 上的 `create` job 先建，三个构建互相独立；新增手动入口，可以从 `main` 重建一个已有的 tag。v0.2.0 最终由手动触发的 run 48361958074 发布，四个产物齐全；tag 自己的两次运行都被 macOS arm64 队列取消（见 EVENTS）。两个 Linux 二进制在目标环境上跑过只读探针，`install.sh` 的下载函数对着本地服务验过三种目标名和「校验和不符必须拒绝」。版本号升到 0.2.0。
 - **删掉容器调研笔记**：它回答的是「打包成镜像」，不是要解决的问题；对应的提交在推送前改写掉，只留下内存数字的更正。
 

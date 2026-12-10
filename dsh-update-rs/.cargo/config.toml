@@ -1,0 +1,9 @@
+# The dependencies are vendored: cargo reads them from vendor/ and never contacts a registry. install.sh
+# builds with --offline, so the source fallback works on a network that cannot reach crates.io. After
+# changing Cargo.toml run "cargo vendor vendor" and commit the result; the snippet cargo prints for this
+# file is exactly the one below.
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"

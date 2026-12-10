@@ -56,6 +56,40 @@ jobs:
           ! $B tree-ok / 0.2.2-rc.5
           echo "probes: ok"
 
+  # What release.yml builds for Linux: a static musl binary from the official alpine image, for both
+  # architectures, built from the vendored dependencies. On every push, so that a release is never the
+  # first place a musl build breaks.
+  musl:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+
+      # The image tag is read from rust-toolchain.toml, so the two cannot drift. RUSTUP_TOOLCHAIN makes
+      # rustup use the toolchain the image ships instead of installing the one the file names (the file
+      # also asks for rustfmt and clippy, which the image does not carry). --offline works because the
+      # dependencies are vendored. The binary leaves the container on stdout.
+      - name: Build a static musl binary in the official alpine image
+        run: |
+          toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' dsh-update-rs/rust-toolchain.toml)
+          mkdir -p dist
+          docker run --rm -e RUSTUP_TOOLCHAIN="$toolchain" -e CARGO_TARGET_DIR=/target \
+            -v "$PWD:/src:ro" -w /src/dsh-update-rs "rust:${toolchain}-alpine" \
+            sh -c 'cargo build --release --locked --offline && cat /target/release/dsh-update' \
+            > "dist/dsh-update-linux-$(uname -m)"
+
+      - name: It is static, and it runs on this glibc system
+        run: |
+          bin="dist/dsh-update-linux-$(uname -m)"
+          # aarch64 musl is "statically linked"; x86_64 musl is a "static-pie linked" executable.
+          file "$bin" | grep -q -E "statically linked|static-pie linked"
+          "$bin" newer 0.2.2-rc.10 0.2.2-rc.9
+          ! "$bin" newer 0.2.2-rc.5 0.2.3-alpha.4
+
   # The drill drives launchd and boots a real dsh web, so it needs macOS. It installs about 3 GB of dsh
   # and takes about ten minutes, which is why it runs on pull requests and by hand, not on every push.
   drill:

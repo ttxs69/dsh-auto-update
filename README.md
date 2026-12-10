@@ -30,7 +30,9 @@ cd dsh-auto-update
 
 为什么要校验：这个二进制以你的身份跑 `npm i -g` 和 `launchctl`（Linux 上是 `systemctl --user`），所以下载来的文件必须和 Release 里附带的 `SHA256SUMS` 一致才会被执行；不一致就当没下载过，退回源码编译。想跳过下载只信自己的工具链，用 `DSH_UPDATE_FROM_SOURCE=1 ./install.sh`。
 
-它做了什么假设：dsh web 已经作为 LaunchAgent（macOS）或 systemd --user 单元（Linux）在跑，没有的话 job 每次都会跳过，`install.sh` 也会警告；node 在 PATH 上，macOS 上还要和 npm 的前缀一致；Linux 上 npm 全局前缀必须是你自己的（更新器以你的身份跑 `npm i -g`，不用 sudo，前缀归 root 就每次都失败，`install.sh` 会直接拒绝）；没有 cargo 时 Release 里要有本机架构的二进制：v0.2.0 起有 macOS 的 `dsh-update-arm64`，和 Linux 的 `dsh-update-linux-x86_64`、`dsh-update-linux-aarch64`（都在 Ubuntu 22.04 上构建，glibc 2.35 及以上的发行版都能跑）；其它情况自动退回源码编译。
+连不上 GitHub 时：`DSH_UPDATE_DOWNLOAD_BASE=<url> ./install.sh` 让它从别的根下载同名文件（rustup 的 `RUSTUP_UPDATE_ROOT`、Homebrew 的 `HOMEBREW_BOTTLE_DOMAIN` 是同一个做法）。要知道的一点：`SHA256SUMS` 和二进制来自同一个根，所以校验和挡的是传输损坏，挡不住一个提供假文件的镜像。退回源码编译那条路不依赖 registry：依赖连源码放在 `dsh-update-rs/vendor/`，编译带 `--offline`，只有 rustup 第一次装钉死的工具链时需要联网。
+
+它做了什么假设：dsh web 已经作为 LaunchAgent（macOS）或 systemd --user 单元（Linux）在跑，没有的话 job 每次都会跳过，`install.sh` 也会警告；node 在 PATH 上，macOS 上还要和 npm 的前缀一致；Linux 上 npm 全局前缀必须是你自己的（更新器以你的身份跑 `npm i -g`，不用 sudo，前缀归 root 就每次都失败，`install.sh` 会直接拒绝）；没有 cargo 时 Release 里要有本机架构的二进制：v0.2.0 起有 macOS 的 `dsh-update-arm64`，和 Linux 的 `dsh-update-linux-x86_64`、`dsh-update-linux-aarch64`（v0.2.0 的 Linux 二进制在 Ubuntu 22.04 上构建，要 glibc 2.35 及以上；之后的版本是静态链接的 musl 二进制，不依赖系统的 glibc）；其它情况自动退回源码编译。
 
 Linux 上多两件事：`dsh-update.timer` 要在没有登录会话时也走，需要 linger（`loginctl enable-linger`），`install.sh` 会开，开不了会警告；通知走 `notify-send`，服务器上没有桌面，通常没人收到，回滚和失败只留在日志和 `status` 里。
 
@@ -140,14 +142,15 @@ log          /Users/you/.dsh/logs/update.log
 
 ## 持续集成
 
-`.github/workflows/ci.yml` 有两个 job：
+`.github/workflows/ci.yml` 有三个 job：
 
 | job | 什么时候跑 | 在哪 | 做什么 |
 | --- | --- | --- | --- |
 | `build` | 每次 push 和 PR | ubuntu | 按 `rust-toolchain.toml` 装钉死的 rustc（`1.100.1`，带 rustfmt 和 clippy），`cargo build`、`clippy -D warnings`、`fmt --check`、`test` 都 `--locked`；`sh -n` 四个脚本；跑二进制的两个只读探针 |
+| `musl` | 每次 push 和 PR | ubuntu 的 x86_64 和 arm64 | 在官方 alpine 镜像里构建发版要发的两个 musl 二进制，验证它是静态的、能在 runner 的 glibc 系统上跑 |
 | `drill` | PR 和手动（`gh workflow run ci.yml`） | `macos-15` | 起 `drill.sh`，真 launchd、真 dsh web，约十分钟 |
 
-`build` 是每次 push 的门；`drill` 不在每次 push 上跑，因为它一次要装 3 GB、跑十分钟。本地改了 `main.rs` 之后自己跑 `UPDATER=… ./drill.sh`，别等 CI。Linux 的 drill 不在 CI 里：托管 ubuntu runner 上有没有可用的 user manager 没有验证过，只在 macOS 上的 OrbStack 虚拟机或真机上跑。
+`build` 和 `musl` 是每次 push 的门；`drill` 不在每次 push 上跑，因为它一次要装 3 GB、跑十分钟。本地改了 `main.rs` 之后自己跑 `UPDATER=… ./drill.sh`，别等 CI。Linux 的 drill 不在 CI 里：托管 ubuntu runner 上有没有可用的 user manager 没有验证过，只在 macOS 上的 OrbStack 虚拟机或真机上跑。
 
 两个坑，都踩过：
 
@@ -156,7 +159,7 @@ log          /Users/you/.dsh/logs/update.log
 
 ## 发版
 
-打 `v*` tag 触发 `.github/workflows/release.yml`：ubuntu 上先建 Release 对象，然后 macOS arm64 和 Linux 的 x86_64、aarch64 三个构建各自上传，最后写一份 `SHA256SUMS`。Linux 的两个都在 Ubuntu 22.04 上构建（二进制依赖到 glibc 2.34，22.04 及以后的发行版都能跑）。
+打 `v*` tag 触发 `.github/workflows/release.yml`：ubuntu 上先建 Release 对象，然后 macOS arm64 和 Linux 的 x86_64、aarch64 三个构建各自上传，最后写一份 `SHA256SUMS`。Linux 的两个是在官方 `rust:<版本>-alpine` 镜像里构建的静态 musl 二进制（镜像版本从 `rust-toolchain.toml` 读，两者不会漂），不依赖系统的 glibc，所以用哪个 runner 镜像都行；上传前在 runner 自己的 glibc 系统上验证它是静态的、能跑。ripgrep、bat、ruff、uv 发的 Linux 版也都是 musl。
 
 macOS 的 runner 有时排很久，GitHub 会在十五分钟后取消还在排队的 job。三个构建互相独立，Linux 的产物不受它影响；缺的那个用 `gh run rerun --failed` 补。如果 tag 自己那次运行已经救不回来（比如工作流本身有错），修好 `main` 之后用 `gh workflow run release.yml --ref main -f tag=vX.Y.Z` 重建那个 tag，tag 本身不动。
 
