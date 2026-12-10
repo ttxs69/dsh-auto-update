@@ -81,6 +81,8 @@ jobs:
             -v "$PWD:/src:ro" -w /src/dsh-update-rs "rust:${toolchain}-alpine" \
             sh -c 'cargo build --release --locked --offline && cat /target/release/dsh-update' \
             > "dist/dsh-update-linux-$(uname -m)"
+          # A redirect creates the file with the default mode. The next step runs it, and so does the user.
+          chmod 700 dist/dsh-update-linux-*
 
       - name: It is static, and it runs on this glibc system
         run: |
